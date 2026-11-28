@@ -48,12 +48,12 @@ assert.throws(()=>context.webRecord_({...rolesData,specialistLead:['Ngoài danh 
 assert.throws(()=>context.webRecord_({...rolesData,specialistSupport:['Nguyễn E']}),/đồng thời/);
 assert.throws(()=>context.webRecord_({...rolesData,specialistLead:'Nguyễn E'}),/không hợp lệ/);
 const roles=context.scheduleSubmit(token,op(),rolesData),row=sheet.rows.findIndex(r=>r[sheet.rows[0].indexOf('Mã đăng ký')]===roles.id);
-assert.equal(get('Chuyên viên',row),'Nguyễn E, Lê C, Trần D');assert.equal(get('Chuyên viên chủ trì',row),'Nguyễn E');assert.equal(get('Chuyên viên phối hợp',row),'Lê C, Trần D');
+assert.equal(get('Chuyên viên',row),'Nguyễn E, Lê C, Trần D');assert.equal(get('CV tham mưu',row),'Nguyễn E');assert.equal(get('Chuyên viên phối hợp',row),'Lê C, Trần D');
 assert.match(events.get(roles.id).description,/Chuyên viên: Nguyễn E, Lê C, Trần D/);
-assert.match(events.get(roles.id).description,/Chuyên viên chủ trì: Nguyễn E/);
+assert.match(events.get(roles.id).description,/CV tham mưu: Nguyễn E/);
 load=context.scheduleEditLoad(token,roles.editCode);assert.deepEqual([...load.data.specialistLead],['Nguyễn E']);assert.deepEqual([...load.data.specialistSupport],['Lê C','Trần D']);
 context.scheduleUpdate(token,roles.editCode,load.revision,op(),{...load.data,specialistLead:['Trần D'],specialistSupport:['Nguyễn E','Lê C']});
-assert.equal(get('Chuyên viên',row),'Trần D, Nguyễn E, Lê C');assert.equal(get('Chuyên viên chủ trì',row),'Trần D');
+assert.equal(get('Chuyên viên',row),'Trần D, Nguyễn E, Lê C');assert.equal(get('CV tham mưu',row),'Trần D');
 load=context.scheduleEditLoad(token,roles.editCode);assert.deepEqual([...load.data.specialistLead],['Trần D']);
 vm.runInContext(fs.readFileSync('apps-script/WeeklyReport.gs','utf8'),context);
 assert.deepEqual([...context.weeklyPeople_(events.get(roles.id)).specialists],['Trần D','Nguyễn E','Lê C']);
@@ -61,7 +61,7 @@ const legacyRoles=context.editData_({'Chuyên viên':'Lê C, Trần D'},null);
 assert.deepEqual([...legacyRoles.specialistLead],[]);assert.deepEqual([...legacyRoles.specialistSupport],['Lê C','Trần D']);
 // Removing lead preserves the other people, and explicit blank roles override stale stored roles.
 load=context.scheduleEditLoad(token,roles.editCode);context.scheduleUpdate(token,roles.editCode,load.revision,op(),{...load.data,specialistLead:[],specialistSupport:['Lê C']});
-assert.equal(get('Chuyên viên chủ trì',row),'');assert.equal(get('Chuyên viên',row),'Lê C');
+assert.equal(get('CV tham mưu',row),'');assert.equal(get('Chuyên viên',row),'Lê C');
 assert.deepEqual([...context.scheduleEditLoad(token,roles.editCode).data.specialistLead],[]);
 console.log('Specialist role tests passed: selection limits, duplicate rejection, submit/edit ordering, Calendar, weekly report and legacy compatibility.');
 
@@ -159,3 +159,9 @@ assert.match(mergedPdf,/size:A4 portrait/);assert.match(mergedPdf,/vertical-alig
 // Optional fixture for visual inspection of the exact server template.
 if(process.env.PDF_FIXTURE){const events=Array.from({length:20},(_,i)=>({...pdfEvent,title:'Cuộc họp '+(i+1)+': Rà soát tiến độ triển khai các dự án, giải quyết kiến nghị của các sở, ngành và địa phương; xem xét các phương án phối hợp thực hiện nhiệm vụ trong tuần.',start:'2026-12-0'+(1+i%4)+'T01:00:00.000Z',end:'2026-12-0'+(1+i%4)+'T04:30:00.000Z',office:['Phó Chánh Văn phòng Nguyễn Văn Thử'],specialistSupport:['Bà Trần Thị Thử','Ông Nguyễn Văn Thử']}));fs.writeFileSync(process.env.PDF_FIXTURE,context.weeklyPdfHtml_('2026-11-30','Nguyễn A',events));}
 console.log('PDF tests passed: server authorization, session binding/revocation, lightweight login, exact leader filter including unknown entries, content-only template, escaping, PDF signature and empty results.');
+
+assert.ok(mergedPdf.includes('<th>LĐVP + CV</th>'));
+assert.ok(!mergedPdf.includes('<b>LĐ UBND tỉnh:</b>'));
+const rolePdf=context.weeklyPdfHtml_('2026-11-30','',[{...pdfEvent,province:['TỈNH KHÔNG LẶP'],office:['VP HIỂN THỊ'],specialistRolesKnown:true,specialistLead:['CV ĐẦU'],specialistSupport:['CV SAU']}]);
+assert.ok(!rolePdf.includes('TỈNH KHÔNG LẶP'));assert.ok(rolePdf.includes('VP HIỂN THỊ'));assert.ok(rolePdf.includes('CV tham mưu'));
+assert.ok(rolePdf.indexOf('CV ĐẦU')<rolePdf.indexOf('CV SAU'));
