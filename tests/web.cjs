@@ -142,3 +142,13 @@ assert.equal(sessions.length,2);
 sessions=ui.overviewSessions([{...ev[0],allDay:true},event('evening','20:00','21:00',['A'])],'2026-12-01');
 assert.equal(sessions[0].label,'Cả ngày');assert.equal(sessions[0].events.length,1);assert.equal(sessions[1].events.length,0);assert.equal(sessions[2].events.length,1);assert.equal(sessions[2].label,'Chiều');assert.equal(sessions.length,3);
 console.log('Flat timeline checks passed: morning/afternoon including evening, noon boundaries, spanning meetings, all-day grouping and empty sessions.');
+
+// Same-time meetings follow the explicit leader rank, irrespective of title/duration.
+const rankEvents=Array.from({length:6},(_,i)=>({title:'Meeting '+(5-i),start:at('08:00'),end:at(i===0?'11:30':'09:00'),province:['L'+i],leaderRank:i,participantsKnown:true}));
+const mixed=[...rankEvents].reverse().concat([{...rankEvents[0],title:'Unknown',province:[],leaderRank:6},{...rankEvents[0],title:'Earlier',start:at('07:00'),leaderRank:5}]);
+assert.deepEqual(Array.from(ui.overviewEvents(mixed,'2026-12-01',''),e=>e.title),['Earlier',...rankEvents.map(e=>e.title),'Unknown']);
+vm.runInContext("CONFIG.provinceTimelineOrder=['L0','L1','L2','L3','L4','L5'];",context);
+assert.equal(context.timelineLeaderRank_(['L4','L0']),0);assert.equal(context.timelineLeaderRank_(['Unknown']),6);assert.equal(context.timelineLeaderRank_([]),6);
+assert.deepEqual(Array.from(rankEvents.slice().reverse().sort(context.timelineEventCompare_),e=>e.leaderRank),[0,1,2,3,4,5]);
+const mergedPeople={...rankEvents[0],province:['L5','L1']};assert.equal(context.timelineLeaderRank_(mergedPeople.province),1);
+console.log('Timeline order passed: six ranks, multi-leader minimum, unknown last, chronological priority and equal starts with different end times.');
