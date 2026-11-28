@@ -1,6 +1,6 @@
 /* Private Calendar -> weekly publication view. Uses the existing 5-minute trigger.
    Calendar is authoritative; this module NEVER writes to Calendar or registration tabs. */
-const WR={name:'Lịch công tác tuần',tz:'Asia/Ho_Chi_Minh',initialWeek:'2026-11-30',firstRow:7,version:'1',maxPages:10,maxMs:90000};
+const WR={name:'Lịch công tác tuần',tz:'Asia/Ho_Chi_Minh',initialWeek:'2026-11-30',firstRow:7,version:'2',maxPages:10,maxMs:90000};
 function weeklyDay_(date){return Utilities.formatDate(date,WR.tz,'yyyy-MM-dd');}
 function weeklyMidnight_(day){const d=new Date(day+'T00:00:00+07:00');if(!Number.isFinite(+d))throw Error('Ngày không hợp lệ.');return d;}
 function weeklyAddDay_(day,n){return weeklyDay_(new Date(+weeklyMidnight_(day)+n*86400000));}
@@ -16,6 +16,8 @@ function weeklyPeople_(event){
   const aliases={province:['Lãnh đạo UBND tỉnh','LĐ UBND tỉnh'],office:['Lãnh đạo Văn phòng UBND tỉnh','LĐVP','LĐ VP'],specialists:['Chuyên viên','CV']};
   const lines=clean.description.split(/\r?\n/);
   Object.keys(aliases).forEach(k=>{for(const alias of aliases[k]){const line=lines.find(l=>l.trim().toLocaleLowerCase('vi').startsWith(alias.toLocaleLowerCase('vi')+':'));if(line!==undefined){base[k]=parsePeople_(line.trim().slice(alias.length+1));break;}}});
+  const roles=specialistRoles_({},clean,base.specialists);
+  base.specialists=[...roles.specialistLead,...roles.specialistSupport];
   return base;
 }
 function weeklyFetch_(start,deadline){
@@ -84,7 +86,7 @@ function weeklySheet_(ss){
     sheet.getRange('D3:E3').merge().setValue('← Đổi ngày để xem tuần khác').setFontColor('#52656c');
     sheet.getRange('A4:E4').merge().setFontSize(10).setWrap(true);
     sheet.getRange('A5:E5').merge().setValue('Tự cập nhật từ Calendar mỗi 5 phút • Sửa lịch trên Calendar; nội dung bảng này được tự làm mới.').setFontSize(10).setFontColor('#52656c').setWrap(true);
-    sheet.getRange('A6:B6').merge();sheet.getRange('A6:E6').setValues([['Thời gian','','Nội dung','Địa điểm','LĐVP + Chuyên viên']]).setBackground('#176b64').setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily('Arial').setFontSize(11);
+    sheet.getRange('A6:B6').merge();sheet.getRange('A6:E6').setValues([['Thời gian','','Nội dung','Địa điểm','LĐVP + CV']]).setBackground('#176b64').setFontColor('#ffffff').setFontWeight('bold').setHorizontalAlignment('center').setVerticalAlignment('middle').setFontFamily('Arial').setFontSize(11);
     [115,65,430,205,250].forEach((w,i)=>sheet.setColumnWidth(i+1,w));sheet.setRowHeight(1,56);sheet.setRowHeight(2,28);sheet.setRowHeight(3,30);sheet.setRowHeight(4,30);sheet.setRowHeight(5,30);sheet.setRowHeight(6,32);sheet.setFrozenRows(6);sheet.setHiddenGridlines(true);sheet.setTabColor('#176b64');
     p.setProperty('WEEKLY_REPORT_LAYOUT',WR.version);
   }
@@ -148,12 +150,12 @@ function weeklyPdfHtml_(week,leader,events){
     rows+='<tbody>';let firstDay=true;
     for(const group of sessions){let firstSession=true;for(const {event,time} of group.items){
       const parts=[];const add=(label,names)=>{if(names&&names.length)parts.push('<b>'+esc(label)+':</b> '+text(names.join(', ')));};
-      add('LĐ UBND tỉnh',event.province);add('LĐVP',event.office);
-      if(event.specialistRolesKnown){add('CV chủ trì',event.specialistLead);add('CV phối hợp',event.specialistSupport);}else add('CV',event.specialists);
+      add('LĐVP',event.office);
+      if(event.specialistRolesKnown){add('CV tham mưu',event.specialistLead);add('CV phối hợp',event.specialistSupport);}else add('CV',event.specialists);
       rows+='<tr>'+(firstDay?'<td class="day" rowspan="'+list.length+'">'+weekdays[d]+'<br>'+date(day)+'</td>':'')+(firstSession?'<td class="session" rowspan="'+group.items.length+'">'+group.label+'</td>':'')+'<td><b>'+(event.allDay?'':time.replace(':','h')+': ')+'</b>'+text(event.title)+'</td><td>'+text(event.location)+'</td><td>'+parts.join('<br>')+'</td></tr>';
       firstDay=false;firstSession=false;
     }}
     rows+='</tbody>';
   }
-  return '<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:12mm}body{font-family:"Times New Roman","Liberation Serif",serif;font-size:10.5pt;color:#111}h1{text-align:center;font-size:15pt;margin:0 0 5pt}p{text-align:center;margin:0 0 5pt}table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12pt}thead{display:table-header-group}th,td{border:1px solid #666;padding:5pt;vertical-align:middle;overflow-wrap:anywhere;word-wrap:break-word}th{background:#eee;text-align:center;font-weight:bold}tbody,tr{page-break-inside:avoid;break-inside:avoid}.day,.session{text-align:center}.day{font-weight:bold}</style></head><body><h1>LỊCH CÔNG TÁC TUẦN UBND TỈNH QUẢNG TRỊ</h1><p>Từ ngày '+date(week)+' đến ngày '+date(weeklyAddDay_(week,6))+'</p>'+(leader?'<p><b>'+esc(leader)+'</b></p>':'')+'<table><colgroup><col style="width:12%"><col style="width:7%"><col style="width:36%"><col style="width:16%"><col style="width:29%"></colgroup><thead><tr><th>Thứ / ngày</th><th>Buổi</th><th>Nội dung công việc</th><th>Địa điểm</th><th>Thành phần tham dự</th></tr></thead>'+rows+'</table></body></html>';
+  return '<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:12mm}body{font-family:"Times New Roman","Liberation Serif",serif;font-size:10.5pt;color:#111}h1{text-align:center;font-size:15pt;margin:0 0 5pt}p{text-align:center;margin:0 0 5pt}table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12pt}thead{display:table-header-group}th,td{border:1px solid #666;padding:5pt;vertical-align:middle;overflow-wrap:anywhere;word-wrap:break-word}th{background:#eee;text-align:center;font-weight:bold}tbody,tr{page-break-inside:avoid;break-inside:avoid}.day,.session{text-align:center}.day{font-weight:bold}</style></head><body><h1>LỊCH CÔNG TÁC TUẦN UBND TỈNH QUẢNG TRỊ</h1><p>Từ ngày '+date(week)+' đến ngày '+date(weeklyAddDay_(week,6))+'</p>'+(leader?'<p><b>'+esc(leader)+'</b></p>':'')+'<table><colgroup><col style="width:12%"><col style="width:7%"><col style="width:36%"><col style="width:16%"><col style="width:29%"></colgroup><thead><tr><th>Thứ / ngày</th><th>Buổi</th><th>Nội dung công việc</th><th>Địa điểm</th><th>LĐVP + CV</th></tr></thead>'+rows+'</table></body></html>';
 }
