@@ -67,7 +67,7 @@ function editResource_(ref,record,event,operation){
   const replacement=Object.fromEntries(['province','office','specialists'].map(k=>[Q[k],String(record[Q[k]])]));
   Object.assign(replacement,specialistRoleFields_(record));
   replacement['Người đăng ký']=record['Người đăng ký'];replacement['Tài liệu']=v.docs;replacement['Mã đăng ký']=id;
-  const kept=String(event?.description||'').split(/\r?\n/).filter(line=>!Object.keys(replacement).some(k=>line.startsWith(k+':'))&&!line.startsWith('Giờ kết thúc mặc định hết buổi:'));
+  const kept=specialistLabelText_(event?.description).split(/\r?\n/).filter(line=>!Object.keys(replacement).some(k=>line.startsWith(k+':'))&&!line.startsWith('Giờ kết thúc mặc định hết buổi:'));
   let description=[...Object.entries(replacement).filter(([k,x])=>x||k!=='Tài liệu').map(([k,x])=>k+': '+x),...kept.filter(Boolean)].join('\n');
   if(props.endEstimated==='true')description+='\nGiờ kết thúc mặc định hết buổi: '+Utilities.formatDate(v.end,'Asia/Ho_Chi_Minh','HH:mm')+'.';
   return {...colorFields_(record),summary:record[Q.title],location:record[Q.place],description,start:{dateTime:v.start.toISOString(),timeZone:'Asia/Ho_Chi_Minh'},end:{dateTime:v.end.toISOString(),timeZone:'Asia/Ho_Chi_Minh'},extendedProperties:{private:props}};
