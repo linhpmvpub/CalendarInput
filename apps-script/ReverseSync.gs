@@ -50,7 +50,7 @@ function reverseOriginalDiffers_(row,h,snap){
   });
 }
 function reverseHeaders_(sheet,columns){
-  let h=sheet.getLastRow()?sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0]:[];
+  let h=specialistHeaders_(sheet,sheet.getLastRow()?sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0]:[]);
   const before=h.length;columns.forEach(n=>{if(!h.includes(n))h.push(n);});
   if(h.length!==before){
     if(h.length>sheet.getMaxColumns())sheet.insertColumnsAfter(sheet.getMaxColumns(),h.length-sheet.getMaxColumns());
@@ -71,7 +71,18 @@ function reverseFetch_(token,ids,deadline){
   do{
     if(Date.now()>deadline||pages>=RS.maxPages)throw Error('Chưa đọc đủ Calendar; sẽ thử lại ở lượt kế tiếp.');
     const result=Calendar.Events.list(CONFIG.calendarId,{maxResults:2500,singleEvents:false,showDeleted:true,...(token?{syncToken:token}:{}),...(pageToken?{pageToken}:{})});calls++;pages++;
-    (result.items||[]).forEach(item=>{const event=colorEnabled?colorApply_(item,colors):item;if(ids.has(event.id))found.set(event.id,event);});
+    (result.items||[]).forEach(item=>{
+      let event=colorEnabled?colorApply_(item,colors):item;
+      if(event.status!=='cancelled'){
+        const description=specialistLabelText_(event.description);
+        if(description!==String(event.description||'')){
+          if(Date.now()>deadline)throw Error('Chưa đổi xong nhãn chuyên viên; sẽ tiếp tục ở lượt kế tiếp.');
+          const previousLabelHash=reverseSnapshot_(event).hash;
+          event={...Calendar.Events.patch({description},CONFIG.calendarId,event.id,{sendUpdates:'none'},{'If-Match':event.etag}),previousLabelHash};calls++;
+        }
+      }
+      if(ids.has(event.id))found.set(event.id,event);
+    });
     pageToken=result.nextPageToken;nextToken=result.nextSyncToken;
   }while(pageToken);
   if(!nextToken)throw Error('Calendar chưa trả mốc đồng bộ; không bỏ qua thay đổi.');
@@ -101,7 +112,8 @@ function syncCalendarToSheet_(){
     summary.tracked=refs.length;
     p.setProperty('PARTICIPANT_COLORS_ENABLED','0');
     const colorBackfill=p.getProperty('PARTICIPANT_COLORS_REMOVED')!=='1';
-    let token=!colorBackfill&&p.getProperty(RS.calendar)===CONFIG.calendarId?p.getProperty(RS.token):null,full=!token,result;
+    const labelBackfill=p.getProperty('SPECIALIST_LABEL_MIGRATED')!=='1';
+    let token=!labelBackfill&&!colorBackfill&&p.getProperty(RS.calendar)===CONFIG.calendarId?p.getProperty(RS.token):null,full=!token,result;
     try{result=reverseFetch_(token,ids,began+RS.maxMs);}catch(e){
       if(token&&/\b410\b|sync token.*invalid|full sync.*required|fullSyncRequired/i.test(String(e))){full=true;result=reverseFetch_(null,ids,began+RS.maxMs);}else throw e;
     }
@@ -136,7 +148,7 @@ function syncCalendarToSheet_(){
           write('Ghi chú đồng bộ ngược','Calendar báo đã hủy. Giữ dòng đăng ký và nội dung đã biết; không tự tạo lại.');
         }else{
           const restored=oldState==='ĐÃ HỦY TRÊN CALENDAR'||oldState==='KHÔNG TÌM THẤY TRÊN CALENDAR';
-          const changed=oldHash?oldHash!==snap.hash:reverseOriginalDiffers_(row,h,snap);
+          const changed=oldHash?oldHash!==snap.hash&&oldHash!==event.previousLabelHash:reverseOriginalDiffers_(row,h,snap);
           nextState=changed||oldState==='ĐÃ THAY ĐỔI TRÊN CALENDAR'?'ĐÃ THAY ĐỔI TRÊN CALENDAR':'ĐÃ LÊN LỊCH';
           if(restored){action='ĐÃ KHÔI PHỤC';nextState='ĐÃ LÊN LỊCH';}
           else if(changed)action='ĐÃ THAY ĐỔI';else if(!oldHash)action='ĐÃ ĐỐI CHIẾU';
@@ -164,6 +176,7 @@ function syncCalendarToSheet_(){
     if(typeof adminInvalidate_==='function')adminInvalidate_();
     // Commit cursor only after all Sheet writes succeed. A failed poll is replayed.
     if(colorBackfill)p.setProperty('PARTICIPANT_COLORS_REMOVED','1');
+    if(labelBackfill)p.setProperty('SPECIALIST_LABEL_MIGRATED','1');
     p.setProperty(RS.token,result.nextToken);p.setProperty(RS.calendar,CONFIG.calendarId);p.setProperty('REVERSE_SYNC_LAST_OK',new Date().toISOString());
     summary.ok=true;summary.duration=Date.now()-began;reverseHealth_(ss,summary);console.log(JSON.stringify(summary));return summary;
   }catch(e){summary.error=String(e).slice(0,1000);summary.duration=Date.now()-began;if(ss)try{reverseHealth_(ss,summary);}catch(ignore){}console.error(JSON.stringify(summary));throw e;}
