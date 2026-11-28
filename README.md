@@ -150,11 +150,11 @@ Kiểm tra luồng nhường chỗ/ưu tiên/xếp lại và lỗi giữa chừn
 
 Tra cứu vẫn hiện nội dung lịch; `blocksTime` tách sự kiện hiển thị khỏi sự kiện chặn khung giờ. Khi chọn lãnh đạo tỉnh, lọc theo những lãnh đạo đó. Khi chỉ chọn Văn phòng/chuyên viên, hiển thị lịch chung để tham khảo và không chặn khung giờ. Khi chưa chọn ai, khung giờ chung phản ánh lịch lãnh đạo tỉnh. Không tự đẩy các đăng ký chờ cũ; quản trị dùng ĐẨY LÊN CALENDAR theo quy tắc mới.
 
-### Chuyên viên chủ trì và phối hợp
+### CV tham mưu và phối hợp
 
 Website tách chuyên viên thành hai phần: chủ trì tối đa một người (radio), phối hợp nhiều người (checkbox). Không chọn một người ở cả hai vai trò. Cả hai dùng danh sách chuyên viên hiện có. Nếu lịch không có chuyên viên, có thể để trống.
 
-Cột **Chuyên viên** vẫn dùng để tương thích và xuất lịch tuần: chủ trì trước, phối hợp sau, không lặp tên. Thêm hai cột riêng **Chuyên viên chủ trì**, **Chuyên viên phối hợp** để lưu vai trò khi đăng ký/sửa; mô tả Calendar lưu cả danh sách tổng và các vai trò. Lịch cũ không tự gán người đầu tiên làm chủ trì: khi mở sửa, giữ người cũ trong phần phối hợp để người dùng phân vai. Kiểm tra trùng vẫn chỉ áp dụng Lãnh đạo UBND tỉnh.
+Cột **Chuyên viên** vẫn dùng để tương thích và xuất lịch tuần: CV tham mưu trước, phối hợp sau, không lặp tên. Thêm hai cột riêng **CV tham mưu**, **Chuyên viên phối hợp** để lưu vai trò khi đăng ký/sửa; mô tả Calendar lưu cả danh sách tổng và các vai trò. Lịch cũ không tự gán người đầu tiên làm CV tham mưu: khi mở sửa, giữ người cũ trong phần phối hợp để người dùng phân vai. Kiểm tra trùng vẫn chỉ áp dụng Lãnh đạo UBND tỉnh.
 
 ### Toàn bộ lịch tuần trên website
 
@@ -163,3 +163,9 @@ Nút **Toàn bộ lịch tuần** mở lịch thứ hai–chủ nhật, có ch�
 API `scheduleOverview` dùng cùng bộ đọc có phân trang, trả về duy nhất các trường hiển thị công khai; không gửi mô tả, chuyên viên, tài liệu, mã chỉnh sửa hay thông tin liên hệ. Tải khi mở mục, làm mới thủ công hoặc mỗi 5 phút khi mục đang hiển thị. Không ghi vào Calendar/Sheet.
 
 Bố cục lịch tuần dạng bảng phẳng theo mẫu lịch công tác: Thứ/ngày → Buổi → Giờ → Nội dung → Lãnh đạo UBND tỉnh. Mỗi sự kiện một dòng theo giờ bắt đầu; lịch kéo dài nhiều buổi xuất hiện tại các buổi liên quan, lịch cả ngày ở nhóm riêng. Trên mobile, ngày và buổi thành tiêu đề nhóm, giờ ở lề trái, lãnh đạo dưới nội dung. Giữ bộ lọc và giờ trống theo dữ liệu Calendar; không đưa địa điểm/LĐVP/chuyên viên vào bảng công khai này.
+
+### Xếp lịch ngoại lệ dù trùng lãnh đạo tỉnh
+
+Trong tab **Đăng ký từ website**, cột **Thao tác xếp lịch** có lựa chọn **ĐẨY LÊN CALENDAR (BỎ QUA TRÙNG LỊCH)**. Áp dụng từng dòng đang chờ, đã có ngày/giờ hợp lệ; có thể nhập **Lý do điều phối** trước. Chỉ bỏ qua kiểm tra trùng, không xóa hoặc thay thế lịch khác. Thành công cập nhật ĐÃ LÊN LỊCH, Event ID, kết quả XẾP NGOẠI LỆ và nhật ký hành động/lý do.
+
+Lệnh thường và đăng ký web vẫn kiểm tra trùng bình thường. Ngoại lệ không bỏ qua kiểm tra dữ liệu, trạng thái lịch, khóa đồng thời hoặc cơ chế chống tạo trùng. Giao dịch ngoại lệ được lưu trước khi gọi Calendar và có thể tiếp tục sau lỗi. Không có API công khai cho phép bỏ qua trùng. Trigger riêng tư chạy HEAD, không cần xuất bản lại website khi sửa Scheduling.gs.
