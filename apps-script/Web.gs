@@ -33,7 +33,7 @@ function webRecord_(data) {
       if(!Array.isArray(names)||names.length>(key==='specialistLead'?1:CONFIG.specialists.length)||names.some(n=>typeof n!=='string'||!CONFIG.specialists.includes(n)))throw Error('Lựa chọn '+label.toLowerCase()+' không hợp lệ.');
       record[label]=[...new Set(names)].join(', ');
     }
-    if(data.specialistLead.some(n=>data.specialistSupport.includes(n)))throw Error('Chuyên viên chủ trì không được chọn đồng thời là chuyên viên phối hợp.');
+    if(data.specialistLead.some(n=>data.specialistSupport.includes(n)))throw Error('CV tham mưu không được chọn đồng thời là chuyên viên phối hợp.');
     data={...data,specialists:[...new Set([...data.specialistLead,...data.specialistSupport])]};
   }
   ['province','office','specialists'].forEach(k=>{
@@ -70,7 +70,7 @@ function scheduleSubmit(token,requestId,data) {
     sheet=ss.getSheetByName('Đăng ký từ website');
     const required=['Dấu thời gian',...Object.values(Q),...META,...Object.values(SPECIALIST_ROLES),'Người đăng ký','Loại thời gian','Gợi ý thời gian','Cách xác định giờ kết thúc','Đăng ký ban đầu (JSON)'];
     if(!sheet){sheet=ss.insertSheet('Đăng ký từ website');sheet.setFrozenRows(1);}
-    let headers=sheet.getLastRow()?sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0]:[];
+    let headers=specialistHeaders_(sheet,sheet.getLastRow()?sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0]:[]);
     required.forEach(h=>{if(!headers.includes(h))headers.push(h);});
     if(headers.length>sheet.getMaxColumns())sheet.insertColumnsAfter(sheet.getMaxColumns(),headers.length-sheet.getMaxColumns());
     sheet.getRange(1,1,1,headers.length).setValues([headers]);
@@ -127,7 +127,7 @@ function scheduleAvailability(day,selection) {return calendarView_(day,selection
 // Public week overview includes explicit meeting fields; never return raw descriptions or private metadata.
 function scheduleOverview(day) {return calendarView_(day,{province:[],office:[],specialists:[]},true);}
 function overviewDetails_(event){
-  const clean={...event,description:weeklyPlain_(event.description)},people=weeklyPeople_(clean);
+  const clean={...event,description:specialistLabelText_(weeklyPlain_(event.description))},people=weeklyPeople_(clean);
   const lines=clean.description.split(/\r?\n/).map(line=>line.trim());
   const field=(labels,limit)=>{
     for(const label of labels){const line=lines.find(s=>s.toLocaleLowerCase('vi').startsWith(label.toLocaleLowerCase('vi')+':'));if(line!==undefined)return line.slice(label.length+1).trim().slice(0,limit);}
