@@ -9,16 +9,30 @@ const CONFIG = {
 const Q = { province:'Lãnh đạo UBND tỉnh', office:'Lãnh đạo Văn phòng UBND tỉnh',
   specialists:'Chuyên viên', place:'Địa điểm', start:'Bắt đầu', end:'Kết thúc',
   title:'Nội dung', unit:'Đơn vị đăng ký', contact:'Người liên hệ', docs:'Link tài liệu' };
-const SPECIALIST_ROLES={specialistLead:'Chuyên viên chủ trì',specialistSupport:'Chuyên viên phối hợp'};
+const SPECIALIST_ROLES={specialistLead:'CV tham mưu',specialistSupport:'Chuyên viên phối hợp'};
+// Read historical rows/descriptions while writing only the current role label.
+function specialistLabelText_(value){return String(value||'').replace(/Chuyên viên chủ trì|CV chủ trì/gi,'CV tham mưu');}
+function specialistRoleRecord_(record,label){
+  if(Object.prototype.hasOwnProperty.call(record,label))return record[label];
+  return label===SPECIALIST_ROLES.specialistLead?(record['Chuyên viên chủ trì']||record['CV chủ trì']||''):record[label];
+}
+function specialistHeaders_(sheet,headers){
+  const h=headers.slice();let changed=false;
+  ['Chuyên viên chủ trì','CV chủ trì'].forEach(old=>{const i=h.indexOf(old);if(i<0)return;
+    if(h.includes(SPECIALIST_ROLES.specialistLead))throw Error('Có hai cột vai trò chuyên viên; cần hợp nhất dữ liệu trước khi đổi tên.');
+    h[i]=SPECIALIST_ROLES.specialistLead;changed=true;
+  });
+  if(changed)sheet.getRange(1,1,1,h.length).setValues([h]);return h;
+}
 function specialistRoleFields_(record){
-  return Object.fromEntries(Object.values(SPECIALIST_ROLES).map(label=>[label,String(record[label]||'')]));
+  return Object.fromEntries(Object.values(SPECIALIST_ROLES).map(label=>[label,String(specialistRoleRecord_(record,label)||'')]));
 }
 function specialistRoles_(record,event,all){
-  const lines=String(event?.description||'').split(/\r?\n/),roles={};
+  const lines=specialistLabelText_(event?.description).split(/\r?\n/),roles={};
   const hasEventRoles=Object.values(SPECIALIST_ROLES).some(label=>lines.some(l=>l.startsWith(label+':')));
   Object.entries(SPECIALIST_ROLES).forEach(([key,label])=>{
     const line=lines.find(l=>l.startsWith(label+':'));
-    roles[key]=parsePeople_(hasEventRoles?(line===undefined?'':line.slice(label.length+1)):record[label]);
+    roles[key]=parsePeople_(hasEventRoles?(line===undefined?'':line.slice(label.length+1)):specialistRoleRecord_(record,label));
   });
   const lead=roles.specialistLead.filter(n=>all.includes(n));
   // Never infer a lead from the position in a legacy, unclassified list.
@@ -145,7 +159,7 @@ function processRow_(sheet,row){
   if(row<2)throw Error('Chọn một dòng dữ liệu.');
   const lock=LockService.getScriptLock();lock.waitLock(30000);
   try{
-    let headers=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0];
+    let headers=specialistHeaders_(sheet,sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0]);
     if(!Object.values(Q).every(k=>headers.includes(k)))throw Error('Chọn đúng tab phản hồi của Form.');
     META.forEach(k=>{if(!headers.includes(k)){headers.push(k);sheet.getRange(1,headers.length).setValue(k);}});
     const values=sheet.getRange(row,1,1,headers.length).getValues()[0];
