@@ -50,16 +50,16 @@ nodes.get('admin-password').value='fixture-password';nodes.get('admin-login').on
 console.log('Admin UI failure handling passed: timed-out reads unlock controls, stale responses ignored, rendering failures visible.');
 
 // Render the real weekly timeline with the enriched API contract.
-const meeting={title:'Họp <script>không chạy</script>',start:day+'T08:00:00+07:00',end:day+'T09:00:00+07:00',province:['Lãnh đạo thử'],office:['VP thử'],specialists:['CV chủ trì thử','CV phối hợp thử'],specialistLead:['CV chủ trì thử'],specialistSupport:['CV phối hợp thử'],specialistRolesKnown:true,location:'Phòng thử',registrant:'Người thử',documents:'https://example.test/doc',participantsKnown:true,blocksTime:true};
+const meeting={title:'Họp <script>không chạy</script>',start:day+'T08:00:00+07:00',end:day+'T09:00:00+07:00',province:['Lãnh đạo thử'],office:['VP thử'],specialists:['CV tham mưu thử','CV phối hợp thử'],specialistLead:['CV tham mưu thử'],specialistSupport:['CV phối hợp thử'],specialistRolesKnown:true,location:'Phòng thử',registrant:'Người thử',documents:'https://example.test/doc',participantsKnown:true,blocksTime:true};
 nodes.get('portal-overview').onclick();done('scheduleOverview',{busy:[meeting],updatedAt:new Date().toISOString()});
 const descend=n=>[n,...n.children.flatMap(descend)];
 const timeline=descend(nodes.get('overview-days'));const meetingDetail=timeline.find(n=>n.tagName==='details');assert.ok(meetingDetail);
 assert.equal(meetingDetail.children[0].tagName,'summary');assert.equal(meetingDetail.children[0].children[0].textContent,meeting.title);
-const texts=descend(meetingDetail).map(n=>n.textContent).join(' ');for(const text of ['Phòng thử','VP thử','CV chủ trì thử','CV phối hợp thử','Người thử'])assert.ok(texts.includes(text));
+const texts=descend(meetingDetail).map(n=>n.textContent).join(' ');for(const text of ['Phòng thử','VP thử','CV tham mưu thử','CV phối hợp thử','Người thử'])assert.ok(texts.includes(text));
 const people=timeline.find(n=>n.className==='timeline-people');assert.ok(descend(people).some(n=>n.textContent==='VP thử'));
 const link=descend(meetingDetail).find(n=>n.tagName==='a');assert.equal(link.href,'https://example.test/doc');assert.equal(link.rel,'noopener noreferrer');
 const beforeDetails=pending.length;const unsafe=ctx.overviewMeetingDetails({...meeting,documents:'javascript:alert(1)'},day);assert.ok(!descend(unsafe).some(n=>n.tagName==='a'));assert.equal(pending.length,beforeDetails);
-const old=ctx.overviewPeopleBlock({...meeting,specialistRolesKnown:false});assert.ok(descend(old).some(n=>n.textContent==='Chuyên viên'));assert.ok(!descend(old).some(n=>n.textContent==='CV chủ trì'));
+const old=ctx.overviewPeopleBlock({...meeting,specialistRolesKnown:false});assert.ok(descend(old).some(n=>n.textContent==='Chuyên viên'));assert.ok(!descend(old).some(n=>n.textContent==='CV tham mưu'));
 console.log('Weekly UI passed: full timeline render, office/staff roles, inline native details, safe links/text, legacy roles and no detail RPC.');
 
 // Export requires admin login and freezes the chosen week/leader at click time.
