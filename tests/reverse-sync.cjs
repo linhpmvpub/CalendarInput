@@ -34,3 +34,19 @@ props.delete('PARTICIPANT_COLORS_REMOVED');listMode='full';changedEvent=original
 r=run('syncCalendarToSheet_()');assert.equal(calls.at(-1).syncToken,undefined);assert.equal(props.get('PARTICIPANT_COLORS_REMOVED'),'1');
 changedEvent=null;r=run('syncCalendarToSheet_()');assert.ok(calls.at(-1).syncToken);
 console.log('Initial color backfill and incremental polling checks passed.');
+
+// Rename historical role headers in place, preserving row contents and column order.
+const roleSheet=new Sheet('Vai trò cũ',[['Mã đăng ký','Chuyên viên chủ trì','Chuyên viên phối hợp'],['r1','CV A','CV B']]);
+context.roleSheet=roleSheet;run('specialistHeaders_(roleSheet,roleSheet.rows[0])');
+assert.deepEqual(roleSheet.rows,[['Mã đăng ký','CV tham mưu','Chuyên viên phối hợp'],['r1','CV A','CV B']]);
+run('specialistHeaders_(roleSheet,roleSheet.rows[0])');assert.equal(roleSheet.rows[0].length,3);
+let labelPatches=[];
+context.Calendar.Events.patch=(body,id,eventId,opts,headers)=>{labelPatches.push({body,eventId,opts,headers});return {...changedEvent,...body,etag:'new'};};
+changedEvent={...original,etag:'old',description:'Chuyên viên: CV B, CV A\nChuyên viên chủ trì: CV A\nChuyên viên phối hợp: CV B'};
+props.delete('SPECIALIST_LABEL_MIGRATED');
+r=run('syncCalendarToSheet_()');assert.equal(r.ok,true);assert.equal(calls.at(-1).syncToken,undefined);
+assert.equal(labelPatches.length,1);assert.equal(labelPatches[0].opts.sendUpdates,'none');assert.equal(labelPatches[0].headers['If-Match'],'old');
+assert.deepEqual(Object.keys(labelPatches[0].body),['description']);assert.match(labelPatches[0].body.description,/CV tham mưu: CV A/);
+assert.equal(props.get('SPECIALIST_LABEL_MIGRATED'),'1');
+changedEvent={...changedEvent,...labelPatches[0].body};run('syncCalendarToSheet_()');assert.equal(labelPatches.length,1);
+console.log('Role rename migration passed: in-place header, exact description patch, ETag, no invitations, idempotent full scan.');
