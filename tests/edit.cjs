@@ -165,3 +165,10 @@ assert.ok(!mergedPdf.includes('<b>LĐ UBND tỉnh:</b>'));
 const rolePdf=context.weeklyPdfHtml_('2026-11-30','',[{...pdfEvent,province:['TỈNH KHÔNG LẶP'],office:['VP HIỂN THỊ'],specialistRolesKnown:true,specialistLead:['CV ĐẦU'],specialistSupport:['CV SAU']}]);
 assert.ok(!rolePdf.includes('TỈNH KHÔNG LẶP'));assert.ok(rolePdf.includes('VP HIỂN THỊ'));assert.ok(rolePdf.includes('CV tham mưu'));
 assert.ok(rolePdf.indexOf('CV ĐẦU')<rolePdf.indexOf('CV SAU'));
+
+run("CONFIG.provinceTimelineOrder=['P0','P1','P2','P3','P4','P5'];");
+const orderedPdfEvents=Array.from({length:6},(_,i)=>({...pdfEvent,title:'ORDER_'+(5-i),province:['P'+i]}));
+const orderedPdf=context.weeklyPdfHtml_('2026-11-30','',orderedPdfEvents.slice().reverse());
+const positions=orderedPdfEvents.map(e=>orderedPdf.indexOf(e.title));assert.ok(positions.every((pos,i)=>pos>=0&&(!i||pos>positions[i-1])));
+assert.equal(context.timelineLeaderRank_(['P4','P0']),0);
+console.log('PDF order passed: same-time events use configured leader precedence without repeating provincial attendees in the last column.');
