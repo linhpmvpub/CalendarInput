@@ -1,6 +1,16 @@
 /* Private Calendar -> weekly publication view. Uses the existing 5-minute trigger.
    Calendar is authoritative; this module NEVER writes to Calendar or registration tabs. */
 const WR={name:'Lịch công tác tuần',tz:'Asia/Ho_Chi_Minh',initialWeek:'2026-11-30',firstRow:7,version:'2',maxPages:10,maxMs:90000};
+// Rank only explicit attendees; never infer attendance from the meeting title.
+// The display order is configured privately, independently of the selection roster.
+function timelineLeaderRank_(province){
+  const order=CONFIG.provinceTimelineOrder||CONFIG.province;
+  const ranks=(Array.isArray(province)?province:[]).map(name=>order.indexOf(name)).filter(i=>i>=0);
+  return ranks.length?Math.min(...ranks):order.length;
+}
+function timelineEventCompare_(a,b){
+  return +new Date(a.start)-new Date(b.start)||timelineLeaderRank_(a.province)-timelineLeaderRank_(b.province)||String(a.title||'').localeCompare(String(b.title||''),'vi')||String(a.end||'').localeCompare(String(b.end||''));
+}
 function weeklyDay_(date){return Utilities.formatDate(date,WR.tz,'yyyy-MM-dd');}
 function weeklyMidnight_(day){const d=new Date(day+'T00:00:00+07:00');if(!Number.isFinite(+d))throw Error('Ngày không hợp lệ.');return d;}
 function weeklyAddDay_(day,n){return weeklyDay_(new Date(+weeklyMidnight_(day)+n*86400000));}
@@ -138,7 +148,7 @@ function weeklyPdfHtml_(week,leader,events){
   let rows='';
   for(let d=0;d<7;d++){
     const day=weeklyAddDay_(week,d),lo=+weeklyMidnight_(day),hi=lo+86400000;
-    const list=events.filter(e=>+new Date(e.start)<hi&&+new Date(e.end)>lo).sort((a,b)=>+new Date(a.start)-new Date(b.start)||a.title.localeCompare(b.title,'vi'));
+    const list=events.filter(e=>+new Date(e.start)<hi&&+new Date(e.end)>lo).sort(timelineEventCompare_);
     // Keep each day's rowspans in its own row group. Group sessions before merging.
     const sessions=['Cả ngày','Sáng','Chiều'].map(label=>({label,items:[]}));
     for(const event of list){
