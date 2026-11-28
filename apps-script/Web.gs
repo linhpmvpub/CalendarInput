@@ -171,7 +171,7 @@ function calendarView_(day,selection,includeFree) {
         if(line){const names=parsePeople_(line.slice(Q.province.length+1));CONFIG.province.forEach(n=>{if(names.includes(n))province.push(n);});}
       }
       const color=colorEvent_(e);
-      busy.push({...(includeFree?overviewDetails_(e):{}),blocksTime,transparent:e.transparency==='transparent',color:color?{...color,...COLOR_STYLE[color.id]}:null,start:a.toISOString(),end:b.toISOString(),title:String(e.summary||'(Chưa có nội dung)').slice(0,5000),province,participantsKnown:Array.isArray(others)||province.length>0,endEstimated:props.endEstimated==='true',allDay:!e.start.dateTime});
+      busy.push({...(includeFree?overviewDetails_(e):{}),blocksTime,transparent:e.transparency==='transparent',color:color?{...color,...COLOR_STYLE[color.id]}:null,start:a.toISOString(),end:b.toISOString(),title:String(e.summary||'(Chưa có nội dung)').slice(0,5000),province,leaderRank:timelineLeaderRank_(province),participantsKnown:Array.isArray(others)||province.length>0,endEstimated:props.endEstimated==='true',allDay:!e.start.dateTime});
     }
     pageToken=result.nextPageToken;pages++;
     if(pageToken&&pages>=4)throw Error('Lịch có quá nhiều sự kiện. Vui lòng liên hệ bộ phận tổng hợp.');
