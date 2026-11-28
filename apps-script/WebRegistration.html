@@ -149,7 +149,7 @@ function loadAvailability(){if(!weekStart)return;const serial=++availabilitySeri
 function segments(day,busy){const base=+dayDate(day),lo=base+7*3600000,hi=base+18*3600000;const ranges=busy.filter(x=>x.blocksTime!==false).map(x=>[Math.max(lo,+new Date(x.start)),Math.min(hi,+new Date(x.end))]).filter(([a,b])=>b>a).sort((a,b)=>a[0]-b[0]);const merged=[];for(const r of ranges){const last=merged.at(-1);if(last&&r[0]<=last[1])last[1]=Math.max(last[1],r[1]);else merged.push([...r]);}const result=[];let cursor=lo;for(const [a,b]of merged){if(a>cursor)result.push({start:cursor,end:a,busy:false});result.push({start:a,end:b,busy:true});cursor=b;}if(cursor<hi)result.push({start:cursor,end:hi,busy:false});return result;}
 function renderMeetings(){
   const root=$('meetings');root.replaceChildren();if(!availability)return;
-  const base=+dayDate(activeDay),events=availability.busy.filter(e=>+new Date(e.start)<base+86400000&&+new Date(e.end)>base).sort((a,b)=>+new Date(a.start)-new Date(b.start));
+  const base=+dayDate(activeDay),events=availability.busy.filter(e=>+new Date(e.start)<base+86400000&&+new Date(e.end)>base).sort(timelineCompare);
   const heading=document.createElement('h3');heading.textContent='Lịch công tác trong ngày';root.append(heading);
   if(!events.length){const empty=document.createElement('p');empty.className='hint';empty.textContent='Chưa có lịch trong ngày theo bộ lọc hiện tại.';root.append(empty);return;}
   for(const event of events){
@@ -172,8 +172,9 @@ function pickSlot(start,end){form.elements.mode.value='fixed';setMode();$('date'
 $('tab-form').onclick=()=>switchView('form');$('tab-calendar').onclick=()=>switchView('calendar');$('show-calendar').onclick=()=>{switchView('calendar');$('calendar').scrollIntoView({behavior:'smooth',block:'start'});};$('prev-week').onclick=()=>setWeek(addDays(weekStart,-7));$('next-week').onclick=()=>setWeek(addDays(weekStart,7));$('today').onclick=()=>setWeek(vnDay(new Date()));$('view-date').onchange=()=>{if($('view-date').value)setWeek($('view-date').value);};$('date').onchange=updateWeekday;$('refresh').onclick=loadAvailability;$('duration').onchange=renderAgenda;form.querySelectorAll('input[name=mode]').forEach(el=>el.onchange=setMode);
 
 /* Weekly overview helpers */
+function timelineCompare(a,b){const rank=e=>Number.isInteger(e.leaderRank)&&e.leaderRank>=0?e.leaderRank:Number.MAX_SAFE_INTEGER;return +new Date(a.start)-new Date(b.start)||rank(a)-rank(b)||String(a.title||'').localeCompare(String(b.title||''),'vi')||String(a.end||'').localeCompare(String(b.end||''));}
 function overviewMonday(day){const weekday=new Date(day+'T12:00:00Z').getUTCDay();return addDays(day,-((weekday+6)%7));}
-function overviewEvents(events,day,leader){const lo=+dayDate(day),hi=lo+86400000;return events.filter(e=>+new Date(e.start)<hi&&+new Date(e.end)>lo&&(!leader||e.province.includes(leader)||!e.participantsKnown)).sort((a,b)=>+new Date(a.start)-new Date(b.start)||a.title.localeCompare(b.title,'vi'));}
+function overviewEvents(events,day,leader){const lo=+dayDate(day),hi=lo+86400000;return events.filter(e=>+new Date(e.start)<hi&&+new Date(e.end)>lo&&(!leader||e.province.includes(leader)||!e.participantsKnown)).sort(timelineCompare);}
 function overviewTime(event,day){if(event.allDay)return 'Cả ngày';const stamp=v=>{const d=new Date(v);return (vnDay(d)!==day?vnDay(d).split('-').reverse().join('/')+' · ':'')+clock(d);};return stamp(event.start)+' – '+stamp(event.end);}
 function overviewSessions(events,day){
   const base=+dayDate(day),sessions=[];
