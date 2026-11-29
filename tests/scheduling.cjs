@@ -130,3 +130,24 @@ assert.throws(()=>plan(waiting.id,loaded.revision,op(),'force'),/giao dịch kh�
 held=plan(waiting.id,loaded.revision,retryOp,'hold');assert.equal(held.status,'CHỜ XẾP LỊCH');assert.equal(get(rowOf(waiting.id),'Giao dịch xếp lịch (JSON)'),'');
 assert.equal(log.rows.filter(r=>r[0]===retryOp).length,1);
 console.log('Web admin scheduling passed: auth, revisions, hold/push/force, conflict checks, retries, pending recovery, clean mirrors and audit.');
+
+// Roster changes retain identities, historical appointments and conflict detection.
+context.PropertiesService.getScriptProperties=()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v),deleteProperty:k=>props.delete(k)});
+let roster=context.scheduleAdminRosterLoad(token,ticket),groups=cp(roster.groups);
+assert.throws(()=>context.scheduleAdminRosterLoad(token,'bad'),/Phiên quản trị/);
+groups.province[0].name='Chủ tịch UBND tỉnh A đổi tên';groups.office[0].active=false;groups.specialists.push({id:'',name:'Chuyên viên mới',active:true});
+let rosterSaved=context.scheduleAdminRosterSave(token,ticket,roster.version,groups);assert.ok(rosterSaved.version);assert.equal(rosterSaved.syncPending,false);
+assert.equal(context.parsePeople_('Chủ tịch UBND tỉnh A')[0],'Chủ tịch UBND tỉnh A đổi tên');
+assert.ok(events.get(leaderA.id).description.includes('Chủ tịch UBND tỉnh A đổi tên'));assert.ok(!events.get(leaderA.id).description.includes('province:'));
+assert.equal(get(rowOf(leaderA.id),'Lãnh đạo UBND tỉnh'),'Chủ tịch UBND tỉnh A đổi tên');assert.ok(get(rowOf(leaderA.id),'Đăng ký ban đầu (JSON)').includes('Chủ tịch UBND tỉnh A'));
+assert.equal(context.provinceConflict_(['province:Chủ tịch UBND tỉnh A đổi tên'],events.get(leaderA.id)),true);
+assert.equal(context.scheduleBootstrap().office.length,0);assert.equal(context.scheduleBootstrap().retired.office[0],'Văn phòng C');
+assert.throws(()=>context.scheduleSubmit(token,op(),{...data,office:['Văn phòng C']}),/ngừng sử dụng/);
+const historical=context.scheduleAdminLoad(token,ticket,leaderB.id);assert.ok(historical.data.office.includes('Văn phòng C'));context.scheduleAdminUpdate(token,ticket,leaderB.id,historical.revision,op(),{...historical.data,title:'Giữ người đã ngừng sử dụng trong lịch cũ'});
+assert.throws(()=>context.scheduleAdminRosterSave(token,ticket,roster.version,groups),/Danh mục đã thay đổi/);
+let bad=cp(rosterSaved.groups);bad.province[1].name='Chủ tịch UBND tỉnh A';assert.throws(()=>context.scheduleAdminRosterSave(token,ticket,rosterSaved.version,bad),/Tên trùng/);
+bad=cp(rosterSaved.groups);bad.specialists.pop();assert.throws(()=>context.scheduleAdminRosterSave(token,ticket,rosterSaved.version,bad),/Không xóa tên/);
+bad=cp(rosterSaved.groups);bad.specialists[0].name='A,B';assert.throws(()=>context.scheduleAdminRosterSave(token,ticket,rosterSaved.version,bad),/không chứa/);
+groups=cp(rosterSaved.groups);groups.province.reverse();groups.office[0].active=true;let nextRoster=context.scheduleAdminRosterSave(token,ticket,rosterSaved.version,groups);assert.equal(run('CONFIG.provinceTimelineOrder[0]'),groups.province[0].name);
+groups=cp(nextRoster.groups);groups.specialists[0].name='Chuyên viên D sửa tên';let thirdRoster=context.scheduleAdminRosterSave(token,ticket,nextRoster.version,groups);assert.ok(thirdRoster.version);assert.equal(props.has('ROSTER_MANIFEST_'+rosterSaved.version),false);assert.ok(props.has('ROSTER_MANIFEST_'+nextRoster.version));
+console.log('Roster passed: admin-only, persisted IDs, rename aliases, Calendar/Sheet reconciliation, historical retention, inactive selection guards, stale writes, duplicate aliases, ordering and revision cleanup.');
