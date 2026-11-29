@@ -102,7 +102,7 @@ function scheduleSubmit(token,requestId,data) {
   const h=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0],v=sheet.getRange(row,1,1,h.length).getValues()[0];
   if(typeof adminInvalidate_==='function')adminInvalidate_();
   if(typeof tgCaptureSafe_==='function')tgCaptureSafe_();
-  return {id:String(v[h.indexOf(META[0])]),status:String(v[h.indexOf(META[1])]),message:String(v[h.indexOf(META[3])]||''),sheetRow:row,editCode};
+  const response={id:String(v[h.indexOf(META[0])]),status:String(v[h.indexOf(META[1])]),message:String(v[h.indexOf(META[3])]||''),sheetRow:row,editCode};return typeof syncPublication_==='function'?syncPublication_(response):response;
 }
 
 function webVerifyDates_(sheet,row,headers,record){
