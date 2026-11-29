@@ -79,3 +79,18 @@ setupTelegram.ok({configured:true,enabled:false,username:'schedule_bot',pairUrl:
 nodes.get('tg-connect').onclick();take('scheduleTelegramConnect').ok({configured:true,enabled:true,recipient:'Linh',username:'schedule_bot'});assert.equal(nodes.get('tg-pair').hidden,true);assert.equal(nodes.get('tg-stop').hidden,false);
 vm.runInContext("clearAdmin('Done')",ctx);assert.equal(nodes.get('tg-token').value,'');assert.equal(nodes.get('tg-pair').hidden,true);
 console.log('Telegram UI passed: admin ticket, credential clearing, private pairing link, connect state and logout cleanup.');
+
+// Scheduling controls are admin-only, act on saved data and refresh receipts/list.
+vm.runInContext("adminTicket='test-ticket';adminExpires=Date.now()+60000",ctx);
+ctx.openRegistration('',item.id);done('scheduleAdminLoad',{id:item.id,status:item.status,data,revision:'plan-rev',scheduled:true,canForce:true,admin:true});
+assert.equal(nodes.get('admin-plan').hidden,false);assert.equal(nodes.get('plan-hold').hidden,false);assert.equal(nodes.get('plan-push').hidden,true);
+form.elements.title.value='Unsaved';nodes.get('plan-hold').onclick();assert.ok(!pending.some(p=>p.name==='scheduleAdminPlan'));assert.match(nodes.get('plan-status').textContent,/chưa lưu/);
+form.elements.title.value=data.title;nodes.get('plan-hold').onclick();const holdRpc=take('scheduleAdminPlan');assert.equal(holdRpc.args[5],'hold');assert.equal(holdRpc.args[3],'plan-rev');assert.equal(form.inert,true);
+holdRpc.ok({id:item.id,status:'CHỜ XẾP LỊCH',planAction:'hold',message:'Đã rút lịch',admin:true,item:{...item,status:'CHỜ XẾP LỊCH',scheduled:false},sync:{ok:false,message:'Lịch tuần chờ đồng bộ'}});
+assert.equal(form.inert,false);assert.match(nodes.get('receipt-title').textContent,/rút về lịch chờ.*Còn bước đồng bộ/);assert.match(nodes.get('receipt-body').textContent,/chờ đồng bộ/);assert.equal(nodes.get('pdf-download').hidden,true);
+nodes.get('admin-back').onclick();ctx.openRegistration('',item.id);done('scheduleAdminLoad',{id:item.id,status:'CHỜ XẾP LỊCH',data,revision:'wait-rev',scheduled:false,canForce:true,admin:true});
+assert.equal(nodes.get('plan-hold').hidden,true);assert.equal(nodes.get('plan-push').hidden,false);assert.equal(nodes.get('plan-force').hidden,false);
+nodes.get('plan-force').onclick();const forceRpc=take('scheduleAdminPlan');assert.equal(forceRpc.args[5],'force');forceRpc.fail({message:'Timeout'});
+nodes.get('plan-push').onclick();assert.ok(!pending.some(p=>p.name==='scheduleAdminPlan'));nodes.get('plan-force').onclick();const retryRpc=take('scheduleAdminPlan');assert.equal(retryRpc.args[4],forceRpc.args[4]);retryRpc.ok({id:item.id,status:'ĐÃ LÊN LỊCH',planAction:'force',admin:true,item});
+ctx.resetRegistration();ctx.openRegistration('private-code');done('scheduleEditLoad',{id:item.id,status:item.status,data,revision:'public-rev',scheduled:true});assert.equal(nodes.get('admin-plan').hidden,true);
+console.log('Admin scheduling UI passed: admin visibility, state buttons, unsaved guard, payload, mutation lock, retry IDs and partial-sync receipt.');
