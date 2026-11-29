@@ -25,6 +25,7 @@ function reverseDate_(part){
   if(!value||!Number.isFinite(+d))throw Error('Ngày giờ trên Calendar không hợp lệ.');return d;
 }
 function reverseParticipants_(event){
+  if(typeof weeklyPeople_==='function'){const people=weeklyPeople_(event);return ['province','office','specialists'].filter(k=>people[k].length).map(k=>Q[k]+': '+people[k].join(', ')).join('\n');}
   const lines=String(event.description||'').split(/\r?\n/),out=[];
   let metadata=null;try{metadata=decodePeople_(event.extendedProperties&&event.extendedProperties.private);}catch(ignore){}
   ['province','office','specialists'].forEach(k=>{
@@ -89,6 +90,21 @@ function reverseFetch_(token,ids,deadline){
   return {found,nextToken,calls:calls+colors.changed,colors};
 }
 function reverseMissingError_(error){return /\b404\b|\b410\b|not found|resource has been deleted|\bgone\b/i.test(String(error));}
+// Registration columns are the current view; original input is retained separately.
+function reverseCurrentFields_(record,event,snap){
+  const out={[Q.title]:snap.data.title,[Q.place]:snap.data.place,[Q.start]:snap.start,[Q.end]:snap.end,'Loại thời gian':'Ngày giờ cụ thể'};
+  const lines=snap.data.people.split('\n');
+  ['province','office','specialists'].forEach(k=>{const line=lines.find(l=>l.startsWith(Q[k]+':'));out[Q[k]]=line?line.slice(Q[k].length+1).trim():'';});
+  const roles=specialistRoles_({},event,parsePeople_(out[Q.specialists]));
+  Object.entries(SPECIALIST_ROLES).forEach(([key,label])=>out[label]=roles[key].join(', '));
+  out[Q.specialists]=[...roles.specialistLead,...roles.specialistSupport].join(', ');
+  const description=specialistLabelText_(event.description).split(/\r?\n/),field=label=>{const line=description.find(l=>l.startsWith(label+':'));return line===undefined?'':line.slice(label.length+1).trim();};
+  out[Q.docs]=field('Tài liệu');if(field('Người đăng ký'))out['Người đăng ký']=field('Người đăng ký');
+  out['Cách xác định giờ kết thúc']=event.extendedProperties?.private?.endEstimated==='true'?'Mặc định hết buổi':'Đã xác định';
+  const original='Đăng ký ban đầu (JSON)';
+  if(!record[original])out[original]=JSON.stringify(Object.fromEntries([...Object.values(Q),...Object.values(SPECIALIST_ROLES),'Người đăng ký','Loại thời gian','Gợi ý thời gian'].map(k=>[k,record[k]||''])));
+  return out;
+}
 function syncCalendarToSheet_(){
   const began=Date.now(),lock=LockService.getScriptLock();
   if(!lock.tryLock(1500))return {skipped:'Đang xử lý đăng ký hoặc đồng bộ khác'};
@@ -101,7 +117,7 @@ function syncCalendarToSheet_(){
       if(sheet.getLastRow()<1||[RS.health,RS.log].includes(sheet.getName()))return;
       let values=sheet.getDataRange().getValues(),h=values[0];
       if(!Object.values(Q).every(k=>h.includes(k))||!META.every(k=>h.includes(k)))return;
-      h=reverseHeaders_(sheet,RS.columns);values=sheet.getDataRange().getValues();const state={sheet,h,values};sheets.push(state);
+      h=reverseHeaders_(sheet,[...RS.columns,...Object.values(SPECIALIST_ROLES),'Người đăng ký','Loại thời gian','Cách xác định giờ kết thúc','Đăng ký ban đầu (JSON)']);values=sheet.getDataRange().getValues();const state={sheet,h,values};sheets.push(state);
       for(let i=1;i<values.length;i++){
         const row=values[i],status=String(row[h.indexOf(META[1])]||''),eventId=String(row[h.indexOf(META[2])]||'');
         // A registration with no confirmed Calendar ID must never be interpreted as deleted.
@@ -113,7 +129,8 @@ function syncCalendarToSheet_(){
     p.setProperty('PARTICIPANT_COLORS_ENABLED','0');
     const colorBackfill=p.getProperty('PARTICIPANT_COLORS_REMOVED')!=='1';
     const labelBackfill=p.getProperty('SPECIALIST_LABEL_MIGRATED')!=='1';
-    let token=!labelBackfill&&!colorBackfill&&p.getProperty(RS.calendar)===CONFIG.calendarId?p.getProperty(RS.token):null,full=!token,result;
+    const currentBackfill=p.getProperty('CURRENT_FIELDS_SYNC_V1')!=='1';
+    let token=!currentBackfill&&!labelBackfill&&!colorBackfill&&p.getProperty(RS.calendar)===CONFIG.calendarId?p.getProperty(RS.token):null,full=!token,result;
     try{result=reverseFetch_(token,ids,began+RS.maxMs);}catch(e){
       if(token&&/\b410\b|sync token.*invalid|full sync.*required|fullSyncRequired/i.test(String(e))){full=true;result=reverseFetch_(null,ids,began+RS.maxMs);}else throw e;
     }
@@ -128,9 +145,10 @@ function syncCalendarToSheet_(){
       try{result.found.set(ref.id,Calendar.Events.get(CONFIG.calendarId,ref.id));summary.calls++;}
       catch(e){summary.calls++;if(reverseMissingError_(e))failures.set(ref.id,'Không tìm thấy sự kiện theo ID. Có thể đã xóa vĩnh viễn hoặc chuyển lịch; cần quản trị kiểm tra.');else throw e;}
     });
-    const logs=[];
+    const logs=[],primaryUpdates=[];let pendingRows=false;
     refs.forEach(ref=>{
       const {state,row,id}=ref,h=state.h,read=n=>row[h.indexOf(n)]||'',write=(n,v)=>row[h.indexOf(n)]=v;
+      if(read('Giao dịch chỉnh sửa')||read('Giao dịch xếp lịch (JSON)')){pendingRows=true;return;}
       const oldState=String(read('Trạng thái Calendar')),oldHash=String(read('Dấu đồng bộ Calendar'));
       const event=result.found.get(id),missing=failures.get(id);
       if(!event&&!missing){write('Lần kiểm tra Calendar',new Date());return;}
@@ -154,9 +172,11 @@ function syncCalendarToSheet_(){
           else if(changed)action='ĐÃ THAY ĐỔI';else if(!oldHash)action='ĐÃ ĐỐI CHIẾU';
           if(action==='ĐÃ THAY ĐỔI'||action==='ĐÃ KHÔI PHỤC')write('Phát hiện thay đổi lúc',new Date());
           write(META[1],'ĐÃ LÊN LỊCH');
+          const record=Object.fromEntries(h.map((name,i)=>[name,row[i]])),fields=reverseCurrentFields_(record,event,snap);
+          primaryUpdates.push({sheet:state.sheet,row:ref.index+1,h,fields});
           const current=[snap.data.title,snap.start,snap.end,snap.data.place,snap.data.people];
           ['Nội dung trên Calendar','Bắt đầu trên Calendar','Kết thúc trên Calendar','Địa điểm trên Calendar','Thành phần trên Calendar'].forEach((n,i)=>write(n,current[i]));
-          write('Ghi chú đồng bộ ngược',snap.data.allDay?'Lịch cả ngày; ngày kết thúc trên Calendar là mốc loại trừ.':action==='ĐÃ THAY ĐỔI'?'Đã cập nhật bản hiện tại từ Calendar; các cột đăng ký gốc được giữ nguyên.':restored?'Sự kiện đã tồn tại trở lại trên Calendar.':'');
+          write('Ghi chú đồng bộ ngược',snap.data.allDay?'Lịch cả ngày; ngày kết thúc trên Calendar là mốc loại trừ.':action==='ĐÃ THAY ĐỔI'?'Đã cập nhật các cột hiện hành từ Calendar; bản gốc được lưu riêng trong Đăng ký ban đầu (JSON).':restored?'Sự kiện đã tồn tại trở lại trên Calendar.':'');
         }
         write('Dấu đồng bộ Calendar',snap.hash);if(snap.updated)write('Calendar cập nhật lúc',snap.updated);if(snap.link)write('Link Calendar',snap.link);
       }
@@ -164,7 +184,9 @@ function syncCalendarToSheet_(){
       if(action){summary.changed++;const current=['Nội dung trên Calendar','Bắt đầu trên Calendar','Kết thúc trên Calendar','Địa điểm trên Calendar','Thành phần trên Calendar'].map(read);
         logs.push([new Date(),state.sheet.getName(),read(META[0]),id,action,oldState,nextState,previous[0],current[0],previous[1],current[1],previous[2],current[2],previous[3],current[3],previous[4],current[4]]);}
     });
-    // Write only sync-owned columns, never rewrite original inputs/formulas.
+    // Write only changed registrations; keep formulas/unrelated input rows untouched.
+    primaryUpdates.forEach(({sheet,row,h,fields})=>Object.entries(fields).sort(([a],[b])=>(a==='Đăng ký ban đầu (JSON)'?-1:0)-(b==='Đăng ký ban đầu (JSON)'?-1:0)).forEach(([name,value])=>{const col=h.indexOf(name);if(col>=0)sheet.getRange(row,col+1).setValue(reverseCell_(value));}));
+    // Mirror/status fields are sync-owned.
     sheets.forEach(({sheet,h,values})=>{
       if(values.length<2)return;
       const owned=[META[1],...RS.columns].map(name=>h.indexOf(name)).sort((a,b)=>a-b),groups=[];
@@ -177,7 +199,8 @@ function syncCalendarToSheet_(){
     // Commit cursor only after all Sheet writes succeed. A failed poll is replayed.
     if(colorBackfill)p.setProperty('PARTICIPANT_COLORS_REMOVED','1');
     if(labelBackfill)p.setProperty('SPECIALIST_LABEL_MIGRATED','1');
-    p.setProperty(RS.token,result.nextToken);p.setProperty(RS.calendar,CONFIG.calendarId);p.setProperty('REVERSE_SYNC_LAST_OK',new Date().toISOString());
+    if(!pendingRows)p.setProperty('CURRENT_FIELDS_SYNC_V1','1');
+    p.setProperty(RS.token,pendingRows?'':result.nextToken);p.setProperty(RS.calendar,CONFIG.calendarId);p.setProperty('REVERSE_SYNC_LAST_OK',new Date().toISOString());
     summary.ok=true;summary.duration=Date.now()-began;reverseHealth_(ss,summary);console.log(JSON.stringify(summary));return summary;
   }catch(e){summary.error=String(e).slice(0,1000);summary.duration=Date.now()-began;if(ss)try{reverseHealth_(ss,summary);}catch(ignore){}console.error(JSON.stringify(summary));throw e;}
   finally{
