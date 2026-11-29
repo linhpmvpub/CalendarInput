@@ -24,3 +24,13 @@ ctx.Calendar.Events.list=()=>{selected=new Date('2026-12-07T00:00:00+07:00');ret
 // All administrative/report helpers are private to Apps Script, inaccessible via google.script.run.
 const src=fs.readFileSync('apps-script/WeeklyReport.gs','utf8');for(const match of src.matchAll(/function\s+(\w+)\(/g))if(match[1]!=='section')assert.ok(match[1].endsWith('_'),match[1]);
 console.log('Weekly report checks passed: parallel events, 24-hour times, multiple sessions/days, all-day end exclusion, office group, participants, pagination, recurrence expansion, errors, unchanged data, changed week and private handlers.');
+
+// A mutation while Calendar is being read cannot publish the old weekly view.
+selected=new Date('2026-11-30T00:00:00+07:00');const beforeRace=renders;
+ctx.Calendar.Events.list=()=>{props.set('PUBLICATION_REVISION','new-generation');return {items:ctx.events};};
+assert.equal(run('weeklyReportRefresh_({})').ok,false);assert.equal(renders,beforeRace);
+ctx.Calendar.Events.list=()=>({items:ctx.events});assert.equal(run('weeklyReportRefresh_({})').ok,true);
+ctx.SpreadsheetApp={openById:()=>({})};const oldRefresh=ctx.weeklyReportRefresh_;
+ctx.weeklyReportRefresh_=()=>({ok:false});const partial=ctx.syncPublication_({id:'r',status:'ĐÃ LÊN LỊCH'});assert.equal(partial.status,'ĐÃ LÊN LỊCH');assert.equal(partial.sync.ok,false);assert.match(partial.sync.message,/5 phút/);
+ctx.weeklyReportRefresh_=()=>({ok:true});assert.equal(ctx.syncPublication_({id:'r'}).sync.ok,true);ctx.weeklyReportRefresh_=oldRefresh;
+console.log('Publication consistency passed: stale generation refused, lock release, success reporting and explicit partial-sync status.');
