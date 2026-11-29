@@ -1,4 +1,4 @@
-/* Private Sheet administration. No callable public web endpoint.
+/* Private scheduling engine. Web administration authenticates in Edit.gs.
    An installable edit trigger and the existing five-minute poll share one lock. */
 const PLAN={command:'Thao tác xếp lịch',reason:'Lý do điều phối',result:'Kết quả xếp lịch',at:'Cập nhật xếp lịch lúc',state:'Trạng thái điều phối',history:'Lịch sử Event ID',snapshot:'Bản lưu trước khi chờ (JSON)',pending:'Giao dịch xếp lịch (JSON)',log:'Nhật ký xếp lịch',hold:'ĐƯA VỀ CHỜ',push:'ĐẨY LÊN CALENDAR',force:'ĐẨY LÊN CALENDAR (BỎ QUA TRÙNG LỊCH)',waiting:'CHỜ XẾP LỊCH'};
 function schedulingGuard_(record){
@@ -39,7 +39,7 @@ function sheetSchedulingOnEdit_(e){
   const h=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0],col=h.indexOf(PLAN.command)+1;
   if(!col||e.range.getColumn()>col||e.range.getLastColumn()<col)return;
   const lock=LockService.getScriptLock();if(!lock.tryLock(25000))return;
-  try{for(let row=Math.max(2,e.range.getRow());row<=Math.min(sheet.getLastRow(),e.range.getLastRow(),e.range.getRow()+19);row++)schedulingRun_(sheet,row);}finally{lock.releaseLock();if(typeof tgCaptureSafe_==='function')tgCaptureSafe_();}
+  try{for(let row=Math.max(2,e.range.getRow());row<=Math.min(sheet.getLastRow(),e.range.getLastRow(),e.range.getRow()+19);row++)schedulingRun_(sheet,row);}finally{lock.releaseLock();if(typeof tgCaptureSafe_==='function')tgCaptureSafe_();if(typeof syncPublication_==='function')syncPublication_({});}
 }
 function schedulingMaintenance_(ss,deadline){
   schedulingSetup_(ss);let count=0;
@@ -65,7 +65,7 @@ function schedulingRecord_(raw){
   return record;
 }
 function schedulingRevive_(raw){const record={...raw};[Q.start,Q.end].forEach(k=>{if(record[k])record[k]=new Date(record[k]);});return record;}
-function schedulingRun_(sheet,row){
+function schedulingRun_(sheet,row,request){
   let ref=editRead_(sheet,row),tx;
   const put=(k,v)=>editPut_(ref,k,v);
   try{
@@ -84,7 +84,7 @@ function schedulingRun_(sheet,row){
       const command=String(ref.record[PLAN.command]||'');if(![PLAN.hold,PLAN.push,PLAN.force].includes(command))return;
       if(!/^[a-f0-9]{32,41}$/.test(String(ref.record[META[0]]||'')))throw Error('Dòng chưa có mã đăng ký hợp lệ.');
       if(ref.record[EDIT.pending])throw Error('Có lần chỉnh sửa website chưa hoàn tất; cần mở và hoàn tất chỉnh sửa trước.');
-      tx={id:'s'+Utilities.getUuid().replace(/-/g,''),registration:String(ref.record[META[0]]),action:command,at:new Date().toISOString(),reason:String(ref.record[PLAN.reason]||''),before:schedulingInput_(ref.record),oldId:String(ref.record[META[2]]||'')};
+      tx={id:request?.operation||'s'+Utilities.getUuid().replace(/-/g,''),source:request?'quản trị website':'Google Sheet',registration:String(ref.record[META[0]]),action:command,at:new Date().toISOString(),reason:String(ref.record[PLAN.reason]||''),before:schedulingInput_(ref.record),oldId:String(ref.record[META[2]]||'')};
       if(command===PLAN.hold){
         if(ref.record[PLAN.state]==='ĐANG CHỜ'&&!tx.oldId){put(PLAN.result,'Lịch đã ở danh sách chờ.');put(PLAN.command,'');return;}
         if(!tx.oldId)throw Error('Dòng này chưa có lịch trên Calendar để đưa về chờ.');
@@ -144,7 +144,8 @@ function schedulingFinish_(ref,tx,event){
   const put=(k,v)=>editPut_(ref,k,v),ss=ref.sheet.getParent();
   const history=JSON.parse(String(ref.record[PLAN.history]||'[]'));
   const wasHeld=tx.action===PLAN.hold,forced=tx.action===PLAN.force;
-  const promotionNote=forced?'Đã xếp ngoại lệ từ Google Sheet: bỏ qua kiểm tra trùng lịch Lãnh đạo UBND tỉnh.'+(tx.reason?' Lý do: '+tx.reason:''):'Đã xếp lịch từ Google Sheet.';
+  const source=tx.source||'Google Sheet';
+  const promotionNote=forced?'Đã xếp ngoại lệ từ '+source+': bỏ qua kiểm tra trùng lịch Lãnh đạo UBND tỉnh.'+(tx.reason?' Lý do: '+tx.reason:''):'Đã xếp lịch từ '+source+'.';
   if(!ref.record[EDIT.original])put(EDIT.original,JSON.stringify(tx.before));
   // Refresh current input values from the pre-hold Calendar snapshot only if the user hasn't edited them meanwhile.
   if(JSON.stringify(schedulingInput_(ref.record))===JSON.stringify(tx.before)){
@@ -155,6 +156,7 @@ function schedulingFinish_(ref,tx,event){
     put(PLAN.snapshot,JSON.stringify(tx.event));put(PLAN.history,JSON.stringify(history));
     put(PLAN.state,'ĐANG CHỜ');put(META[2],'');put(META[1],PLAN.waiting);
     put('Trạng thái Calendar',PLAN.waiting);put('Link Calendar','');put('Dấu đồng bộ Calendar','');
+    ['Nội dung trên Calendar','Bắt đầu trên Calendar','Kết thúc trên Calendar','Địa điểm trên Calendar','Thành phần trên Calendar','Calendar cập nhật lúc'].forEach(k=>put(k,''));
     put('Ghi chú đồng bộ ngược','Đã đưa về chờ theo yêu cầu quản trị. Event ID cũ được lưu trong Lịch sử Event ID.');
     put(META[3],'Đã gỡ khỏi Calendar để chờ xếp lại. '+tx.reason);
     put(PLAN.result,'THÀNH CÔNG: đã đưa về chờ và giải phóng khung giờ. Có thể đẩy lịch ưu tiên lên.');
