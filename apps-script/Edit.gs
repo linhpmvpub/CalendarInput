@@ -59,7 +59,7 @@ function editData_(record,event){
   if(data.start&&data.end&&data.start.slice(0,10)!==data.end.slice(0,10))throw Error('Lịch kéo dài qua nhiều ngày cần được bộ phận tổng hợp chỉnh sửa trên Calendar.');
   data.mode=event||data.start?'fixed':'flexible';data.timeNote=reverseText_(record['Gợi ý thời gian']);data.website='';return data;
 }
-function editRevision_(ref,event){return editHash_(JSON.stringify([[...Object.values(Q),...Object.values(SPECIALIST_ROLES)].map(k=>ref.record[k]),ref.record['Người đăng ký'],ref.record['Loại thời gian'],ref.record['Gợi ý thời gian'],ref.record[EDIT.last],event?.etag||'']));}
+function editRevision_(ref,event){return editHash_(JSON.stringify([[...Object.values(Q),...Object.values(SPECIALIST_ROLES)].map(k=>ref.record[k]),ref.record['Người đăng ký'],ref.record['Loại thời gian'],ref.record['Gợi ý thời gian'],ref.record[EDIT.last],ref.record[META[2]],ref.record[META[1]],ref.record['Trạng thái điều phối'],ref.record['Thao tác xếp lịch'],event?.etag||'']));}
 function editResource_(ref,record,event,operation){
   const v=validate_(record),id=String(ref.record[META[0]]),old=event?.extendedProperties?.private||{},props={...old,...encodePeople_(v.people),editOperation:operation,endEstimated:String(record['Cách xác định giờ kết thúc']==='Mặc định hết buổi')};
   // Remove obsolete chunk values when the number of participants shrinks.
@@ -109,7 +109,7 @@ function scheduleEditLoad(token,code){
   try{editSession_(token);let ref=editFind_(code);editRecover_(ref);ref=editRead_(ref.sheet,ref.row);const event=editEvent_(ref);return {id:String(ref.record[META[0]]),status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event};}finally{lock.releaseLock();}
 }
 function scheduleUpdate(token,code,revision,operation,data){
-  return editUpdate_(token,code,revision,operation,data,null);
+  const result=editUpdate_(token,code,revision,operation,data,null);return typeof syncPublication_==='function'?syncPublication_(result):result;
 }
 function editUpdate_(token,code,revision,operation,data,adminId){
   if(typeof operation!=='string'||!/^w[a-f0-9]{32}$/.test(operation))throw Error('Mã thao tác không hợp lệ.');
@@ -201,7 +201,7 @@ function adminSummary_(r,sheet,row){
   const mirror=scheduled?String(r['Thành phần trên Calendar']||'').split(/\r?\n/).find(line=>line.startsWith(Q.province+':')):null;
   return {id:String(r[META[0]]),title:reverseText_((scheduled?r['Nội dung trên Calendar']:'')||r[Q.title]),start:adminDate_((scheduled?r['Bắt đầu trên Calendar']:'')||r[Q.start]),end:adminDate_((scheduled?r['Kết thúc trên Calendar']:'')||r[Q.end]),province:mirror!==undefined&&mirror!==null?mirror.slice(Q.province.length+1).trim():reverseText_(r[Q.province]),status:removed?String(r['Trạng thái Calendar']):String(r[META[1]]||''),scheduled,removed,sheet,row};
 }
-function adminInvalidate_(){const cache=CacheService.getScriptCache();cache.put('admin-index:generation',Utilities.getUuid(),600);cache.remove('admin-index:manifest');}
+function adminInvalidate_(){PropertiesService.getScriptProperties().setProperty('PUBLICATION_REVISION',Utilities.getUuid());const cache=CacheService.getScriptCache();cache.put('admin-index:generation',Utilities.getUuid(),600);cache.remove('admin-index:manifest');}
 function adminIndexRead_(){
   const cache=CacheService.getScriptCache();let manifest;
   try{manifest=JSON.parse(cache.get('admin-index:manifest')||'null');}catch(e){return null;}
@@ -245,12 +245,48 @@ function scheduleAdminLoad(token,ticket,id){
   adminSession_(token,ticket);let ref=adminFind_(id);
   // Ordinary reads do not wait behind the five-minute sync or rewrite Sheet headers.
   if(ref.record[EDIT.pending]){const lock=LockService.getScriptLock();lock.waitLock(30000);try{adminSession_(token,ticket);ref=adminFind_(id);editRecover_(ref,true);ref=editRead_(ref.sheet,ref.row);}finally{lock.releaseLock();}}
-  const event=editEvent_(ref,true);return {id,status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event,admin:true};
+  const event=editEvent_(ref,true);return {canForce:ref.sheet.getName()==='Đăng ký từ website',id,status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event,admin:true};
 }
 function scheduleAdminUpdate(token,ticket,id,revision,operation,data){
   // Authentication must precede lookup, including empty/forged IDs. The core rechecks under lock.
   adminSession_(token,ticket);if(typeof id!=='string'||!/^[a-f0-9]{32,41}$/.test(id))throw Error('Mã đăng ký không hợp lệ.');
-  const result=editUpdate_(token,ticket,revision,operation,data,id);return {id:result.id,status:result.status,updated:true,admin:true,item:result.item};
+  const result=editUpdate_(token,ticket,revision,operation,data,id);const response={id:result.id,status:result.status,updated:true,admin:true,item:result.item};return typeof syncPublication_==='function'?syncPublication_(response):response;
+}
+
+/* All scheduling mutations authenticate before lookup and again under the shared lock.
+   Durable operation IDs make retry safe even after Calendar succeeded but the reply was lost. */
+function scheduleAdminPlan(token,ticket,id,revision,operation,action,reason){
+  adminSession_(token,ticket);
+  const commands={hold:PLAN.hold,push:PLAN.push,force:PLAN.force},command=commands[action];
+  if(!command||!['hold','push','force'].includes(action)||typeof operation!=='string'||!/^w[a-f0-9]{32}$/.test(operation))throw Error('Thao tác điều phối không hợp lệ.');
+  if(typeof reason!=='string'||reason.length>500)throw Error('Lý do điều phối tối đa 500 ký tự.');
+  const lock=LockService.getScriptLock();lock.waitLock(30000);let result;
+  try{
+    adminSession_(token,ticket);let ref=adminFind_(id);
+    if(ref.record[EDIT.last]!==operation){
+      if(ref.record[EDIT.pending])throw Error('Lần lưu nội dung trước chưa hoàn tất. Hãy mở lại lịch và hoàn tất lưu trước khi điều phối.');
+      if(action==='force'&&ref.sheet.getName()!=='Đăng ký từ website')throw Error('Xếp ngoại lệ chỉ áp dụng cho đăng ký từ website.');
+      const pending=ref.record[PLAN.pending]?JSON.parse(String(ref.record[PLAN.pending])):null;
+      if(pending){
+        if(pending.id!==operation||pending.action!==command)throw Error('Lịch đang có giao dịch khác chưa hoàn tất. Vui lòng chờ đồng bộ rồi mở lại.');
+      }else{
+        if(ref.record[PLAN.command])throw Error('Lịch đang có lệnh điều phối từ Sheet. Vui lòng chờ xử lý rồi mở lại.');
+        const event=editEvent_(ref,true);
+        if(revision!==editRevision_(ref,event))throw Error('Lịch vừa thay đổi. Hãy mở lại lịch để xem bản mới nhất trước khi điều phối.');
+        if(action==='hold'&&!event)throw Error('Lịch đã ở danh sách chờ.');
+        if(action!=='hold'&&event)throw Error('Lịch đã có trên Calendar. Không tạo thêm bản trùng.');
+        ref.h=reverseHeaders_(ref.sheet,[...RS.columns,...Object.values(PLAN).slice(0,8)]);
+        editPut_(ref,PLAN.reason,reason);editPut_(ref,PLAN.command,command);SpreadsheetApp.flush();
+      }
+      schedulingRun_(ref.sheet,ref.row,{operation});ref=editRead_(ref.sheet,ref.row);
+      if(ref.record[EDIT.last]!==operation||ref.record[PLAN.pending]){
+        adminInvalidate_();throw Error(reverseText_(ref.record[PLAN.result])||'Chưa hoàn tất điều phối. Hãy thử lại trên cùng trang.');
+      }
+    }
+    const {row,...item}=adminSummary_(ref.record,ref.sheet.getName(),ref.row);
+    result={id,status:String(ref.record[META[1]]),updated:true,admin:true,item,planAction:action,message:reverseText_(ref.record[PLAN.result])};
+  }finally{lock.releaseLock();if(typeof tgCaptureSafe_==='function')tgCaptureSafe_();}
+  return typeof syncPublication_==='function'?syncPublication_(result):result;
 }
 
 /* Admin-only PDF. Use a fresh Calendar read, never client-supplied event contents.
