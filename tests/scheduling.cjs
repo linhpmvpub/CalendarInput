@@ -103,3 +103,30 @@ action(upgradeRow,force);assert.equal(events.get(upgrade.id).extendedProperties.
 // Registered action handlers and helpers stay private.
 for(const match of fs.readFileSync('apps-script/Scheduling.gs','utf8').matchAll(/function\s+(\w+)\(/g))assert.ok(match[1].endsWith('_'));
 console.log('Exception scheduling passed: explicit private action, conflict bypass only, other events intact, status/audit, invalid dates, public flag rejection, duplicate prevention and recovery.');
+
+// The web-only endpoint shares the real scheduling engine, with authenticated,
+// revision-checked and idempotent requests. No production calendar is touched.
+props.set('ADMIN_EDIT_SECRET',JSON.stringify({salt:'fixture',hash:crypto.createHash('sha256').update('fixture:admin-test').digest('hex')}));
+const admin=context.scheduleAdminLogin(token,'admin-test',true),ticket=admin.ticket;
+const plan=(id,revision,operation,action)=>context.scheduleAdminPlan(token,ticket,id,revision,operation,action,'Kiểm thử web');
+const waiting=context.scheduleSubmit(token,op(),{...sameStaff,title:'Admin action waiting'});
+let loaded=context.scheduleAdminLoad(token,ticket,waiting.id);assert.equal(loaded.scheduled,false);assert.equal(loaded.canForce,true);
+const beforeUnauthorized=insertCalls;
+assert.throws(()=>context.scheduleAdminPlan(token,'bad',waiting.id,loaded.revision,op(),'force',''),/Phiên quản trị/);assert.equal(insertCalls,beforeUnauthorized);
+assert.throws(()=>plan(waiting.id,'stale',op(),'force'),/vừa thay đổi/);
+assert.throws(()=>plan(waiting.id,loaded.revision,op(),'push'),/trùng lịch/);assert.equal(insertCalls,beforeUnauthorized);
+loaded=context.scheduleAdminLoad(token,ticket,waiting.id);const forceOp=op();let promoted=plan(waiting.id,loaded.revision,forceOp,'force');
+assert.equal(promoted.status,'ĐÃ LÊN LỊCH');assert.equal(promoted.item.scheduled,true);assert.equal(promoted.editCode,undefined);
+const promotedCalls=insertCalls;plan(waiting.id,loaded.revision,forceOp,'force');assert.equal(insertCalls,promotedCalls);
+loaded=context.scheduleAdminLoad(token,ticket,waiting.id);const holdOp=op();let held=plan(waiting.id,loaded.revision,holdOp,'hold');assert.equal(held.item.scheduled,false);assert.equal(held.status,'CHỜ XẾP LỊCH');
+assert.equal(get(rowOf(waiting.id),'Nội dung trên Calendar'),'');assert.equal(get(rowOf(waiting.id),'Link Calendar'),'');
+const holdPatches=patchCalls;plan(waiting.id,loaded.revision,holdOp,'hold');assert.equal(patchCalls,holdPatches);
+loaded=context.scheduleAdminLoad(token,ticket,waiting.id);const changed={...loaded.data,start:'2027-12-25T08:00',end:'2027-12-25T09:00',title:'Moved waiting appointment'};
+context.scheduleAdminUpdate(token,ticket,waiting.id,loaded.revision,op(),changed);
+loaded=context.scheduleAdminLoad(token,ticket,waiting.id);assert.equal(loaded.scheduled,false);
+promoted=plan(waiting.id,loaded.revision,op(),'push');assert.equal(promoted.status,'ĐÃ LÊN LỊCH');assert.equal(promoted.item.title,changed.title);
+loaded=context.scheduleAdminLoad(token,ticket,waiting.id);const retryOp=op();failWrite=true;assert.throws(()=>plan(waiting.id,loaded.revision,retryOp,'hold'),/CHƯA HOÀN TẤT/);
+assert.throws(()=>plan(waiting.id,loaded.revision,op(),'force'),/giao dịch khác/);
+held=plan(waiting.id,loaded.revision,retryOp,'hold');assert.equal(held.status,'CHỜ XẾP LỊCH');assert.equal(get(rowOf(waiting.id),'Giao dịch xếp lịch (JSON)'),'');
+assert.equal(log.rows.filter(r=>r[0]===retryOp).length,1);
+console.log('Web admin scheduling passed: auth, revisions, hold/push/force, conflict checks, retries, pending recovery, clean mirrors and audit.');
