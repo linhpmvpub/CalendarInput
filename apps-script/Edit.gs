@@ -106,7 +106,7 @@ function editRecover_(ref,admin){
 }
 function scheduleEditLoad(token,code){
   const lock=LockService.getScriptLock();lock.waitLock(30000);
-  try{editSession_(token);let ref=editFind_(code);editRecover_(ref);ref=editRead_(ref.sheet,ref.row);const event=editEvent_(ref);return {id:String(ref.record[META[0]]),status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event};}finally{lock.releaseLock();}
+  try{editSession_(token);let ref=editFind_(code);editRecover_(ref);ref=editRead_(ref.sheet,ref.row);const event=editEvent_(ref);return {roster:rosterPublic_(),id:String(ref.record[META[0]]),status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event};}finally{lock.releaseLock();}
 }
 function scheduleUpdate(token,code,revision,operation,data){
   const result=editUpdate_(token,code,revision,operation,data,null);return typeof syncPublication_==='function'?syncPublication_(result):result;
@@ -120,7 +120,7 @@ function editUpdate_(token,code,revision,operation,data,adminId){
     if(ref.record[EDIT.last]===operation){const {row,...item}=adminSummary_(ref.record,ref.sheet.getName(),ref.row);return {id:String(ref.record[META[0]]),status:String(ref.record[META[1]]),editCode:adminId?'':code,updated:true,item};}
     const event=editEvent_(ref,!!adminId);if(revision!==editRevision_(ref,event))throw Error('Lịch đã được thay đổi ở nơi khác. Hãy bấm Mở lịch để tải bản mới nhất trước khi lưu.');
     if(event&&data.mode==='flexible')throw Error('Lịch đã lên Calendar phải giữ ngày giờ cụ thể. Liên hệ bộ phận tổng hợp nếu cần hủy lịch.');
-    const before=editData_(ref.record,event);
+    const before=editData_(ref.record,event);rosterValidateSelection_(data,before);
     const next=validate_(record);
     const sameSlot=event&&+next.start===+new Date(event.start.dateTime)&&+next.end===+new Date(event.end.dateTime)&&['province','office','specialists'].every(k=>JSON.stringify(parsePeople_(record[Q[k]]).sort())===JSON.stringify([...before[k]].sort()));
     const keepWaiting=!!adminId&&!event;
@@ -245,7 +245,7 @@ function scheduleAdminLoad(token,ticket,id){
   adminSession_(token,ticket);let ref=adminFind_(id);
   // Ordinary reads do not wait behind the five-minute sync or rewrite Sheet headers.
   if(ref.record[EDIT.pending]){const lock=LockService.getScriptLock();lock.waitLock(30000);try{adminSession_(token,ticket);ref=adminFind_(id);editRecover_(ref,true);ref=editRead_(ref.sheet,ref.row);}finally{lock.releaseLock();}}
-  const event=editEvent_(ref,true);return {canForce:ref.sheet.getName()==='Đăng ký từ website',id,status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event,admin:true};
+  const event=editEvent_(ref,true);return {roster:rosterPublic_(),canForce:ref.sheet.getName()==='Đăng ký từ website',id,status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event,admin:true};
 }
 function scheduleAdminUpdate(token,ticket,id,revision,operation,data){
   // Authentication must precede lookup, including empty/forged IDs. The core rechecks under lock.
@@ -305,3 +305,90 @@ function scheduleAdminExportPdf(token,ticket,day,leader){
   const suffix=leader?'-'+leader.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,''):'';
   return {filename:'Lich-cong-tac-'+week+suffix+'.pdf',mime:'application/pdf',base64:Utilities.base64Encode(bytes)};
 }
+
+/* Private roster registry. Immutable revisions are chunked below Script Properties limits.
+   IDs survive rename; aliases reconcile old registrations without changing audit history. */
+var ROSTER_BASE,ROSTER_CACHE;
+function rosterConfigure_(config){
+  if(ROSTER_BASE)return;
+  ROSTER_BASE={province:config.province.slice(),office:config.office.slice(),specialists:config.specialists.slice(),order:(config.provinceTimelineOrder||config.province).slice()};
+  ['province','office','specialists'].forEach(group=>Object.defineProperty(config,group,{configurable:true,get:()=>rosterRead_().groups[group].map(x=>x.name),set:value=>{ROSTER_BASE[group]=value.slice();ROSTER_CACHE=null;}}));
+  Object.defineProperty(config,'provinceTimelineOrder',{configurable:true,get:()=>rosterRead_().groups.province.map(x=>x.name),set:value=>{ROSTER_BASE.order=value.slice();ROSTER_CACHE=null;}});
+}
+function rosterRead_(){
+  if(ROSTER_CACHE)return ROSTER_CACHE;
+  const p=PropertiesService.getScriptProperties(),version=p.getProperty('ROSTER_VERSION')||'';
+  if(version&&ROSTER_CACHE?.version===version)return ROSTER_CACHE;
+  if(version){
+    const manifest=JSON.parse(p.getProperty('ROSTER_MANIFEST_'+version)||'null');
+    if(!manifest||!Number.isInteger(manifest.parts)||manifest.parts<1||manifest.parts>120)throw Error('Chưa đọc được danh mục thành phần. Vui lòng thử lại.');
+    let text='';for(let i=0;i<manifest.parts;i++){const part=p.getProperty('ROSTER_'+version+'_'+i);if(part===null||part===undefined)throw Error('Danh mục đang thiếu dữ liệu.');text+=part;}
+    ROSTER_CACHE={version,groups:JSON.parse(text)};return ROSTER_CACHE;
+  }
+  const base=ROSTER_BASE||CONFIG,groups={};
+  ['province','office','specialists'].forEach(g=>{let names=base[g].slice();if(g==='province'&&base.order)names=[...base.order.filter(n=>names.includes(n)),...names.filter(n=>!base.order.includes(n))];groups[g]=names.map(name=>({id:editHash_(g+':'+name).slice(0,32),name,active:true,aliases:[]}));});
+  ROSTER_CACHE={version:'',groups};return ROSTER_CACHE;
+}
+function rosterCanonical_(name,group){
+  if(typeof name!=='string')return name;
+  const groups=rosterRead_().groups,items=group?groups[group]:Object.values(groups).flat();
+  const found=items.find(x=>x.name===name||x.aliases.includes(name));return found?found.name:name;
+}
+function rosterData_(data){
+  const copy={...data};['province','office','specialists','specialistLead','specialistSupport'].forEach(k=>{if(Array.isArray(copy[k]))copy[k]=copy[k].map(n=>rosterCanonical_(n,k.startsWith('specialist')?'specialists':k));});return copy;
+}
+function rosterValidateSelection_(data,before){
+  data=rosterData_(data);before=rosterData_(before||{});const groups=rosterRead_().groups;
+  ['province','office','specialists'].forEach(g=>{const selected=g==='specialists'?[...(data.specialists||[]),...(data.specialistLead||[]),...(data.specialistSupport||[])]:data[g]||[],previous=g==='specialists'?[...(before.specialists||[]),...(before.specialistLead||[]),...(before.specialistSupport||[])]:before[g]||[];
+    selected.forEach(n=>{if(groups[g].some(x=>x.name===n&&!x.active)&&!previous.includes(n))throw Error('Tên đã ngừng sử dụng: '+n+'. Hãy tải lại trang để cập nhật danh sách.');});
+  });
+}
+function rosterPublic_(){const state=rosterRead_(),out={rosterVersion:state.version,retired:{}};Object.entries(state.groups).forEach(([g,items])=>{out[g]=items.filter(x=>x.active).map(x=>x.name);out.retired[g]=items.filter(x=>!x.active).map(x=>x.name);});return out;}
+function scheduleAdminRosterLoad(token,ticket){adminSession_(token,ticket);return rosterRead_();}
+function scheduleAdminRosterSave(token,ticket,version,groups){
+  adminSession_(token,ticket);const lock=LockService.getScriptLock();lock.waitLock(30000);let saved;
+  try{
+    adminSession_(token,ticket);const old=rosterRead_();if(version!==old.version)throw Error('Danh mục đã thay đổi. Hãy tải lại danh mục trước khi lưu.');
+    if(!groups||Object.keys(groups).sort().join(',')!=='office,province,specialists')throw Error('Danh mục không hợp lệ.');
+    const next={},used=new Map(),allIds=new Set();
+    ['province','office','specialists'].forEach(g=>{
+      if(!Array.isArray(groups[g])||groups[g].length>200)throw Error('Mỗi nhóm tối đa 200 tên.');
+      const previous=old.groups[g];next[g]=groups[g].map(input=>{
+        if(!input||typeof input.name!=='string'||typeof input.active!=='boolean')throw Error('Thông tin tên không hợp lệ.');
+        const name=input.name.trim().normalize('NFC');if(!name||name.length>180||/[,\r\n\t<>]/.test(name))throw Error('Tên phải có 1–180 ký tự, không chứa dấu phẩy, xuống dòng hoặc dấu < >.');
+        const prior=input.id?previous.find(x=>x.id===input.id):null;if(input.id&&!prior)throw Error('Không tìm thấy tên cần sửa. Hãy tải lại danh mục.');
+        const id=prior?.id||Utilities.getUuid().replace(/-/g,'');if(allIds.has(id))throw Error('Một tên xuất hiện nhiều lần.');allIds.add(id);
+        const aliases=prior?[...new Set([...prior.aliases,...(prior.name!==name?[prior.name]:[])])].filter(n=>n!==name):[];
+        return {id,name,active:input.active,aliases};
+      });
+      if(previous.some(x=>!next[g].some(n=>n.id===x.id)))throw Error('Không xóa tên đã có. Hãy bỏ chọn Đang sử dụng để giữ lịch sử.');
+    });
+    Object.values(next).flat().forEach(item=>[item.name,...item.aliases].forEach(name=>{const key=name.normalize('NFC').toLocaleLowerCase('vi');if(used.has(key)&&used.get(key)!==item.id)throw Error('Tên trùng hoặc đã được dùng trước đây: '+name);used.set(key,item.id);}));
+    const text=JSON.stringify(next);if(text.length>40000)throw Error('Danh mục quá lớn.');
+    const p=PropertiesService.getScriptProperties(),revision=Utilities.getUuid().replace(/-/g,''),parts=Math.ceil(text.length/1500);
+    for(let i=0;i<parts;i++)p.setProperty('ROSTER_'+revision+'_'+i,text.slice(i*1500,(i+1)*1500));
+    p.setProperty('ROSTER_MANIFEST_'+revision,JSON.stringify({parts,previous:old.version,at:new Date().toISOString()}));
+    p.setProperty('ROSTER_VERSION',revision);
+    // Keep the current and previous immutable revisions; aliases retain rename history.
+    if(old.version){const prior=JSON.parse(p.getProperty('ROSTER_MANIFEST_'+old.version)||'null');if(prior?.previous){const stale=JSON.parse(p.getProperty('ROSTER_MANIFEST_'+prior.previous)||'null');if(stale){for(let i=0;i<stale.parts;i++)p.deleteProperty('ROSTER_'+prior.previous+'_'+i);p.deleteProperty('ROSTER_MANIFEST_'+prior.previous);}}}
+    ROSTER_CACHE={version:revision,groups:next};adminInvalidate_();saved=ROSTER_CACHE;
+  }finally{lock.releaseLock();}
+  // The five-minute worker resumes if this immediate reconciliation is busy or fails.
+  let synchronized=false;try{if(typeof syncCalendarToSheet_==='function')synchronized=syncCalendarToSheet_().ok===true;}catch(e){console.error('Roster synchronization: '+String(e));}
+  return {...saved,public:rosterPublic_(),syncPending:!synchronized,message:synchronized?'Đã lưu danh mục và đối chiếu các lịch.':'Đã lưu danh mục. Đồng bộ tên trong lịch sẽ tiếp tục ở lượt kiểm tra 5 phút.'};
+}
+function rosterDescription_(description){
+  const labels=[...Object.values(Q).filter(x=>[Q.province,Q.office,Q.specialists].includes(x)),...Object.values(SPECIALIST_ROLES)];
+  return specialistLabelText_(description).split(/\r?\n/).map(line=>{const label=labels.find(k=>line.startsWith(k+':'));return label?label+': '+parsePeople_(line.slice(label.length+1)).join(', '):line;}).join('\n');
+}
+function rosterSheetNames_(ss){
+  for(const sheet of adminSourceSheets_(ss)){
+    if(sheet.getLastRow()<2)continue;editHeaders_(sheet);const values=sheet.getDataRange().getValues(),h=values[0];
+    for(let i=1;i<values.length;i++){
+      const r=Object.fromEntries(h.map((k,j)=>[k,values[i][j]]));if(r[EDIT.pending]||r[PLAN.pending])continue;
+      const keys=[Q.province,Q.office,Q.specialists,...Object.values(SPECIALIST_ROLES)],changes=keys.map(k=>[k,parsePeople_(reverseText_(r[k])).join(', ')]).filter(([k,v])=>v!==reverseText_(r[k]));
+      if(!changes.length)continue;const ref={sheet,row:i+1,h,record:r};if(!r[EDIT.original])editPut_(ref,EDIT.original,JSON.stringify(schedulingInput_(r)));changes.forEach(([k,v])=>editPut_(ref,k,v));
+    }
+  }
+}
+if(typeof CONFIG!=='undefined'&&!ROSTER_BASE)rosterConfigure_(CONFIG);
