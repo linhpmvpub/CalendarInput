@@ -75,7 +75,7 @@ function reverseFetch_(token,ids,deadline){
     (result.items||[]).forEach(item=>{
       let event=colorEnabled?colorApply_(item,colors):item;
       if(event.status!=='cancelled'){
-        const description=specialistLabelText_(event.description);
+        const description=typeof rosterDescription_==='function'?rosterDescription_(event.description):specialistLabelText_(event.description);
         if(description!==String(event.description||'')){
           if(Date.now()>deadline)throw Error('Chưa đổi xong nhãn chuyên viên; sẽ tiếp tục ở lượt kế tiếp.');
           const previousLabelHash=reverseSnapshot_(event).hash;
@@ -112,6 +112,7 @@ function syncCalendarToSheet_(){
   try{
     const p=PropertiesService.getScriptProperties();ss=SpreadsheetApp.openById(p.getProperty('SHEET_ID'));
     if(typeof schedulingMaintenance_==='function')schedulingMaintenance_(ss,began+60000);
+    if(typeof rosterSheetNames_==='function')rosterSheetNames_(ss);
     const sheets=[],refs=[],ids=new Set();
     ss.getSheets().forEach(sheet=>{
       if(sheet.getLastRow()<1||[RS.health,RS.log].includes(sheet.getName()))return;
@@ -129,7 +130,8 @@ function syncCalendarToSheet_(){
     p.setProperty('PARTICIPANT_COLORS_ENABLED','0');
     const colorBackfill=p.getProperty('PARTICIPANT_COLORS_REMOVED')!=='1';
     const labelBackfill=p.getProperty('SPECIALIST_LABEL_MIGRATED')!=='1';
-    const currentBackfill=p.getProperty('CURRENT_FIELDS_SYNC_V1')!=='1';
+    const rosterVersion=p.getProperty('ROSTER_VERSION')||'';
+    const currentBackfill=p.getProperty('CURRENT_FIELDS_SYNC_V1')!=='1'||rosterVersion!==(p.getProperty('ROSTER_SYNC_VERSION')||'');
     let token=!currentBackfill&&!labelBackfill&&!colorBackfill&&p.getProperty(RS.calendar)===CONFIG.calendarId?p.getProperty(RS.token):null,full=!token,result;
     try{result=reverseFetch_(token,ids,began+RS.maxMs);}catch(e){
       if(token&&/\b410\b|sync token.*invalid|full sync.*required|fullSyncRequired/i.test(String(e))){full=true;result=reverseFetch_(null,ids,began+RS.maxMs);}else throw e;
@@ -199,7 +201,7 @@ function syncCalendarToSheet_(){
     // Commit cursor only after all Sheet writes succeed. A failed poll is replayed.
     if(colorBackfill)p.setProperty('PARTICIPANT_COLORS_REMOVED','1');
     if(labelBackfill)p.setProperty('SPECIALIST_LABEL_MIGRATED','1');
-    if(!pendingRows)p.setProperty('CURRENT_FIELDS_SYNC_V1','1');
+    if(!pendingRows){p.setProperty('CURRENT_FIELDS_SYNC_V1','1');p.setProperty('ROSTER_SYNC_VERSION',rosterVersion);}
     p.setProperty(RS.token,pendingRows?'':result.nextToken);p.setProperty(RS.calendar,CONFIG.calendarId);p.setProperty('REVERSE_SYNC_LAST_OK',new Date().toISOString());
     summary.ok=true;summary.duration=Date.now()-began;reverseHealth_(ss,summary);console.log(JSON.stringify(summary));return summary;
   }catch(e){summary.error=String(e).slice(0,1000);summary.duration=Date.now()-began;if(ss)try{reverseHealth_(ss,summary);}catch(ignore){}console.error(JSON.stringify(summary));throw e;}
