@@ -1,6 +1,6 @@
 /* Private Calendar -> weekly publication view. Uses the existing 5-minute trigger.
    Calendar is authoritative; this module NEVER writes to Calendar or registration tabs. */
-const WR={name:'Lịch công tác tuần',tz:'Asia/Ho_Chi_Minh',initialWeek:'2026-11-30',firstRow:7,version:'2',maxPages:10,maxMs:90000};
+const WR={name:'Lịch công tác tuần',tz:'Asia/Ho_Chi_Minh',initialWeek:'2026-11-30',firstRow:7,version:'3',maxPages:10,maxMs:90000};
 // Rank only explicit attendees; never infer attendance from the meeting title.
 // The display order is configured privately, independently of the selection roster.
 function timelineLeaderRank_(province){
@@ -48,7 +48,7 @@ function weeklyEvent_(event){
 }
 function weeklyModel_(events,week){
   const rows=[],notes=[],merges=[],dayGroups=[],sectionRows=[];
-  const normalized=events.filter(e=>e.status!=='cancelled').map(weeklyEvent_).sort((a,b)=>+a.start-+b.start||a.title.localeCompare(b.title,'vi')||String(a.event.id).localeCompare(String(b.event.id)));
+  const normalized=events.filter(e=>e.status!=='cancelled').map(weeklyEvent_).sort((a,b)=>timelineEventCompare_({...a,province:a.people.province},{...b,province:b.people.province})||String(a.event.id).localeCompare(String(b.event.id)));
   const weekdays=['Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy','Chủ nhật'];
   const add=(r,n)=>{rows.push(r);notes.push(n||['','','','','']);};
   function section(items,office){
@@ -122,22 +122,24 @@ function weeklyRender_(sheet,model){
 }
 function weeklyReportRefresh_(ss){
   const p=PropertiesService.getScriptProperties(),lock=LockService.getScriptLock(),lease=String(Date.now());
-  if(!lock.tryLock(500))return;
-  let acquired=false;try{if(Date.now()-Number(p.getProperty('WEEKLY_REPORT_LEASE')||0)<180000)return;p.setProperty('WEEKLY_REPORT_LEASE',lease);acquired=true;}finally{lock.releaseLock();}
-  if(!acquired)return;
-  let sheet;
+  if(!lock.tryLock(500))return {ok:false};
+  let acquired=false;try{if(Date.now()-Number(p.getProperty('WEEKLY_REPORT_LEASE')||0)<180000)return {ok:false};p.setProperty('WEEKLY_REPORT_LEASE',lease);acquired=true;}finally{lock.releaseLock();}
+  if(!acquired)return {ok:false};
+  let sheet,publishLocked=false;const generation=p.getProperty('PUBLICATION_REVISION')||'';
   try{
     sheet=weeklySheet_(ss);const selected=sheet.getRange('C3').getValue(),week=weeklyWeek_(selected),events=weeklyFetch_(week,Date.now()+WR.maxMs),model=weeklyModel_(events,week);
     // Do not publish a stale week if the user changed the date during the API read.
-    if(weeklyWeek_(sheet.getRange('C3').getValue())!==week)return;
+    if(!lock.tryLock(1000))return {ok:false};publishLocked=true;
+    if(weeklyWeek_(sheet.getRange('C3').getValue())!==week||generation!==(p.getProperty('PUBLICATION_REVISION')||''))return {ok:false};
     const hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,WR.version+JSON.stringify(model)).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
     if(p.getProperty('WEEKLY_REPORT_HASH')!==hash){weeklyRender_(sheet,model);p.setProperty('WEEKLY_REPORT_HASH',hash);}
     const now=new Date();sheet.getRange('A4').setValue('Cập nhật thành công: '+Utilities.formatDate(now,WR.tz,'dd/MM/yyyy HH:mm:ss')+' • '+model.count+' sự kiện • Giờ Việt Nam').setFontColor('#176b64');p.setProperty('WEEKLY_REPORT_LAST_OK',now.toISOString());
-    console.log('Weekly report: '+week+', '+model.count+' events');
+    console.log('Weekly report: '+week+', '+model.count+' events');return {ok:true};
   }catch(e){
     console.error('Weekly report: '+String(e));
     if(sheet)try{const last=p.getProperty('WEEKLY_REPORT_LAST_OK');sheet.getRange('A4').setValue(reverseCell_('CHƯA CẬP NHẬT: '+String(e).slice(0,220)+(last?' • Thành công gần nhất: '+Utilities.formatDate(new Date(last),WR.tz,'dd/MM HH:mm'):''))).setFontColor('#b3261e');}catch(ignore){}
-  }finally{if(p.getProperty('WEEKLY_REPORT_LEASE')===lease)p.deleteProperty('WEEKLY_REPORT_LEASE');}
+      return {ok:false};
+  }finally{if(publishLocked)lock.releaseLock();if(p.getProperty('WEEKLY_REPORT_LEASE')===lease)p.deleteProperty('WEEKLY_REPORT_LEASE');}
 }
 
 
@@ -168,4 +170,14 @@ function weeklyPdfHtml_(week,leader,events){
     rows+='</tbody>';
   }
   return '<!doctype html><html lang="vi"><head><meta charset="utf-8"><style>@page{size:A4 portrait;margin:12mm}body{font-family:"Times New Roman","Liberation Serif",serif;font-size:10.5pt;color:#111}h1{text-align:center;font-size:15pt;margin:0 0 5pt}p{text-align:center;margin:0 0 5pt}table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12pt}thead{display:table-header-group}th,td{border:1px solid #666;padding:5pt;vertical-align:middle;overflow-wrap:anywhere;word-wrap:break-word}th{background:#eee;text-align:center;font-weight:bold}tbody,tr{page-break-inside:avoid;break-inside:avoid}.day,.session{text-align:center}.day{font-weight:bold}</style></head><body><h1>LỊCH CÔNG TÁC TUẦN UBND TỈNH QUẢNG TRỊ</h1><p>Từ ngày '+date(week)+' đến ngày '+date(weeklyAddDay_(week,6))+'</p>'+(leader?'<p><b>'+esc(leader)+'</b></p>':'')+'<table><colgroup><col style="width:12%"><col style="width:7%"><col style="width:36%"><col style="width:16%"><col style="width:29%"></colgroup><thead><tr><th>Thứ / ngày</th><th>Buổi</th><th>Nội dung công việc</th><th>Địa điểm</th><th>LĐVP + CV</th></tr></thead>'+rows+'</table></body></html>';
+}
+
+// Called only after the mutation lock is released. A partial publication is visible,
+// and the existing five-minute worker will retry without duplicating the mutation.
+function syncPublication_(result){
+  try{
+    const ss=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
+    const publication=weeklyReportRefresh_(ss);
+    return {...result,sync:{ok:publication?.ok===true,message:publication?.ok===true?'Đã cập nhật Sheet, Calendar và lịch tuần.':'Thao tác đã lưu. Sheet Lịch công tác tuần đang chờ cập nhật; hệ thống sẽ kiểm tra lại trong 5 phút.'}};
+  }catch(e){console.error('Publication: '+String(e));return {...result,sync:{ok:false,message:'Thao tác đã lưu. Chưa hoàn tất cập nhật lịch tuần; hệ thống sẽ kiểm tra lại trong 5 phút.'}};}
 }
