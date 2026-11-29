@@ -6,6 +6,7 @@ const CONFIG = {
   office: ['THAY_DANH_SACH_LANH_DAO_VAN_PHONG'],
   specialists: ['THAY_DANH_SACH_CHUYEN_VIEN']
 };
+if(typeof rosterConfigure_==='function')rosterConfigure_(CONFIG);
 const Q = { province:'Lãnh đạo UBND tỉnh', office:'Lãnh đạo Văn phòng UBND tỉnh',
   specialists:'Chuyên viên', place:'Địa điểm', start:'Bắt đầu', end:'Kết thúc',
   title:'Nội dung', unit:'Đơn vị đăng ký', contact:'Người liên hệ', docs:'Link tài liệu' };
@@ -97,7 +98,7 @@ function retrySelected_() {
   processRow_(s,r);
 }
 function safe_(v){const s=String(v||'');return /^[=+@\-]/.test(s)?"'"+s:s;}
-function parsePeople_(v){return String(v||'').split(',').map(s=>s.trim()).filter(Boolean);}
+function parsePeople_(v){const names=String(v||'').split(',').map(s=>s.trim()).filter(Boolean);return typeof rosterCanonical_==='function'?[...new Set(names.map(n=>rosterCanonical_(n)))]:names;}
 function validate_(record){
   const start=record[Q.start],end=record[Q.end];
   const flexible=record['Loại thời gian']==='Chưa cố định ngày'&&!start&&!end;
@@ -131,7 +132,7 @@ function encodePeople_(people){
 }
 function decodePeople_(properties){
   if(!properties)return null;
-  if(properties.people)return JSON.parse(properties.people);
+  if(properties.people)return JSON.parse(properties.people).map(n=>typeof rosterCanonical_==='function'?n.split(':')[0]+':'+rosterCanonical_(n.slice(n.indexOf(':')+1),n.split(':')[0]):n);
   const count=Number(properties.peopleChunks);
   if(!Number.isInteger(count)||count<1||count>50)return null;
   let result=[];
@@ -139,7 +140,7 @@ function decodePeople_(properties){
     if(!properties['people'+i])return null;
     result=result.concat(JSON.parse(properties['people'+i]));
   }
-  return result;
+  return typeof rosterCanonical_==='function'?result.map(n=>n.split(':')[0]+':'+rosterCanonical_(n.slice(n.indexOf(':')+1),n.split(':')[0])):result;
 }
 function calendarGet_(id){
   try{return Calendar.Events.get(CONFIG.calendarId,id);}catch(e){
