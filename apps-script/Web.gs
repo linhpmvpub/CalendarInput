@@ -8,7 +8,7 @@ function doGet() {
 function scheduleBootstrap() {
   const token=Utilities.getUuid()+Utilities.getUuid();
   CacheService.getScriptCache().put('web:'+token,JSON.stringify({created:Date.now(),count:0}),21600);
-  return {token,colorLegend:colorLegend_(),province:CONFIG.province,office:CONFIG.office,specialists:CONFIG.specialists,today:Utilities.formatDate(new Date(),'Asia/Ho_Chi_Minh','yyyy-MM-dd')};
+  return {token,colorLegend:colorLegend_(),...(typeof rosterPublic_==='function'?rosterPublic_():{province:CONFIG.province,office:CONFIG.office,specialists:CONFIG.specialists}),today:Utilities.formatDate(new Date(),'Asia/Ho_Chi_Minh','yyyy-MM-dd')};
 }
 function webDate_(value) {
   if(typeof value!=='string'||!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))throw Error('Ngày giờ không hợp lệ.');
@@ -25,6 +25,7 @@ function defaultEnd_(start){
 }
 function webRecord_(data) {
   if(!data||typeof data!=='object'||data.website)throw Error('Không thể tiếp nhận đăng ký.');
+  if(typeof rosterData_==='function')data=rosterData_(data);
   const record={};
   const hasRoles=Object.keys(SPECIALIST_ROLES).some(k=>Object.prototype.hasOwnProperty.call(data,k));
   if(hasRoles){
@@ -59,6 +60,7 @@ function webRecord_(data) {
 }
 function scheduleSubmit(token,requestId,data) {
   if(typeof token!=='string'||token.length!==72||typeof requestId!=='string'||!/^w[a-f0-9]{32}$/.test(requestId))throw Error('Phiên đăng ký không hợp lệ. Hãy tải lại trang.');
+  if(typeof rosterValidateSelection_==='function')rosterValidateSelection_(data);
   const record=webRecord_(data);
   const cache=CacheService.getScriptCache(),key='web:'+token;
   const lock=LockService.getScriptLock();lock.waitLock(30000);
