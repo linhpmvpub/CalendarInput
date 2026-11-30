@@ -143,12 +143,8 @@ function weeklyReportRefresh_(ss){
 }
 
 
-function weeklyPdfHtml_(week,leader,events){
-  const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const text=v=>esc(v).replace(/\r?\n/g,'<br>'),date=day=>day.split('-').reverse().join('/');
-  const weekdays=['Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy','Chủ nhật'];
-  let rows='';
-  for(let d=0;d<7;d++){
+function weeklyExportDays_(week,events){
+  return Array.from({length:7},(_,d)=>{
     const day=weeklyAddDay_(week,d),lo=+weeklyMidnight_(day),hi=lo+86400000;
     const list=events.filter(e=>+new Date(e.start)<hi&&+new Date(e.end)>lo).sort(timelineEventCompare_);
     // Keep each day's rowspans in its own row group. Group sessions before merging.
@@ -158,6 +154,16 @@ function weeklyPdfHtml_(week,leader,events){
       const label=event.allDay?'Cả ngày':time<'12:00'?'Sáng':'Chiều';
       sessions.find(group=>group.label===label).items.push({event,time});
     }
+    return {d,day,list,sessions};
+  });
+}
+
+function weeklyPdfHtml_(week,leader,events){
+  const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const text=v=>esc(v).replace(/\r?\n/g,'<br>'),date=day=>day.split('-').reverse().join('/');
+  const weekdays=['Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy','Chủ nhật'];
+  let rows='';
+  for(const {d,day,list,sessions} of weeklyExportDays_(week,events)){
     if(!list.length)continue;
     rows+='<tbody>';let firstDay=true;
     for(const group of sessions){let firstSession=true;for(const {event,time} of group.items){
@@ -180,4 +186,43 @@ function syncPublication_(result){
     const publication=weeklyReportRefresh_(ss);
     return {...result,sync:{ok:publication?.ok===true,message:publication?.ok===true?'Đã cập nhật Sheet, Calendar và lịch tuần.':'Thao tác đã lưu. Sheet Lịch công tác tuần đang chờ cập nhật; hệ thống sẽ kiểm tra lại trong 5 phút.'}};
   }catch(e){console.error('Publication: '+String(e));return {...result,sync:{ok:false,message:'Thao tác đã lưu. Chưa hoàn tất cập nhật lịch tuần; hệ thống sẽ kiểm tra lại trong 5 phút.'}};}
+}
+
+// Native XLSX; inline text prevents spreadsheet formulas from meeting content.
+function weeklyXlsx_(week,leader,events){
+  const xml=v=>String(v??'').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]));
+  const date=d=>d.split('-').reverse().join('/'),rows=[],merges=[],widths=[14,9,45,20,36];let rn=0;
+  const addRow=(values,styles,height)=>{rn++;rows.push('<row r="'+rn+'" ht="'+height+'" customHeight="1">'+values.map((v,c)=>'<c r="'+String.fromCharCode(65+c)+rn+'" s="'+styles[c]+'" t="inlineStr"><is><t xml:space="preserve">'+xml(v)+'</t></is></c>').join('')+'</row>');return rn;};
+  const title=(text,style,height)=>{const r=addRow([text,'','','',''],[style,style,style,style,style],height);merges.push('A'+r+':E'+r);};
+  title('LỊCH CÔNG TÁC TUẦN UBND TỈNH QUẢNG TRỊ',1,30);
+  title('Từ ngày '+date(week)+' đến ngày '+date(weeklyAddDay_(week,6)),2,22);
+  if(leader)title(leader,2,25);
+  const header=addRow(['Thứ / ngày','Buổi','Nội dung công việc','Địa điểm','LĐVP + CV'],[3,3,3,3,3],28);
+  const weekdays=['Thứ hai','Thứ ba','Thứ tư','Thứ năm','Thứ sáu','Thứ bảy','Chủ nhật'];
+  for(const {d,day,list,sessions} of weeklyExportDays_(week,events)){
+    if(!list.length)continue;const dayStart=rn+1;
+    for(const group of sessions){if(!group.items.length)continue;const sessionStart=rn+1;
+      for(const {event,time} of group.items){
+        const parts=[],add=(label,names)=>{if(names?.length)parts.push(label+': '+names.join(', '));};
+        add('LĐVP',event.office);if(event.specialistRolesKnown){add('CV tham mưu',event.specialistLead);add('CV phối hợp',event.specialistSupport);}else add('CV',event.specialists);
+        const values=[rn+1===dayStart?weekdays[d]+'\n'+date(day):'',rn+1===sessionStart?group.label:'',(event.allDay?'':time.replace(':','h')+': ')+(event.title||''),event.location||'',parts.join('\n')];
+        const lines=values.map((v,i)=>String(v).split('\n').reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/(widths[i]*.9))),0));
+        addRow(values,[5,6,4,4,4],Math.min(409,Math.max(48,Math.max(...lines)*15+14)));
+      }if(rn>sessionStart)merges.push('B'+sessionStart+':B'+rn);
+    }if(rn>dayStart)merges.push('A'+dayStart+':A'+rn);
+  }
+  const pre='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main',rel='http://schemas.openxmlformats.org/package/2006/relationships',office='http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+  const fonts=[['',11],['<b/>',15],['<b/>',11]].map(([b,n])=>'<font>'+b+'<sz val="'+n+'"/><name val="Times New Roman"/></font>').join('');
+  const border='<border>'+['left','right','top','bottom'].map(x=>'<'+x+' style="thin"><color rgb="FF666666"/></'+x+'>').join('')+'<diagonal/></border>';
+  const styles='<styleSheet xmlns="'+ns+'"><fonts count="3">'+fonts+'</fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEEEEE"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'+border+'</borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="7">'+[[0,0,0,'left'],[1,0,0,'center'],[0,0,0,'center'],[2,2,1,'center'],[0,0,1,'left'],[2,0,1,'center'],[0,0,1,'center']].map(([f,fill,b,a])=>'<xf numFmtId="0" fontId="'+f+'" fillId="'+fill+'" borderId="'+b+'" xfId="0" applyAlignment="1"><alignment horizontal="'+a+'" vertical="center" wrapText="1"/></xf>').join('')+'</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+  const sheet='<worksheet xmlns="'+ns+'"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:E'+rn+'"/><sheetViews><sheetView workbookViewId="0"><pane ySplit="'+header+'" topLeftCell="A'+(header+1)+'" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="18"/><cols>'+widths.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join('')+'</cols><sheetData>'+rows.join('')+'</sheetData><mergeCells count="'+merges.length+'">'+merges.map(ref=>'<mergeCell ref="'+ref+'"/>').join('')+'</mergeCells><printOptions horizontalCentered="1"/><pageMargins left="0.47244" right="0.47244" top="0.47244" bottom="0.47244" header="0" footer="0"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/></worksheet>';
+  const files={
+    '[Content_Types].xml':'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+[['workbook.xml','sheet.main'],['worksheets/sheet1.xml','worksheet'],['styles.xml','styles']].map(([p,t])=>'<Override PartName="/xl/'+p+'" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.'+t+'+xml"/>').join('')+'</Types>',
+    '_rels/.rels':'<Relationships xmlns="'+rel+'"><Relationship Id="rId1" Type="'+office+'officeDocument" Target="xl/workbook.xml"/></Relationships>',
+    'xl/workbook.xml':'<workbook xmlns="'+ns+'" xmlns:r="'+office.slice(0,-1)+'"><sheets><sheet name="Lịch công tác tuần" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">\'Lịch công tác tuần\'!$A$1:$E$'+rn+'</definedName><definedName name="_xlnm.Print_Titles" localSheetId="0">\'Lịch công tác tuần\'!$'+header+':$'+header+'</definedName></definedNames></workbook>',
+    'xl/_rels/workbook.xml.rels':'<Relationships xmlns="'+rel+'"><Relationship Id="rId1" Type="'+office+'worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'+office+'styles" Target="styles.xml"/></Relationships>',
+    'xl/styles.xml':styles,'xl/worksheets/sheet1.xml':sheet
+  };
+  if(sheet.length>1500000)throw Error('Lịch tuần quá lớn để xuất một file. Hãy lọc theo từng lãnh đạo.');
+  return Utilities.zip(Object.entries(files).map(([name,body])=>Utilities.newBlob(pre+body,'application/xml',name)),'lich-tuan.xlsx');
 }
