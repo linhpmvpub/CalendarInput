@@ -206,8 +206,8 @@ function adminInvalidate_(){PropertiesService.getScriptProperties().setProperty(
 function adminIndexRead_(){
   const cache=CacheService.getScriptCache();let manifest;
   try{manifest=JSON.parse(cache.get('admin-index:manifest')||'null');}catch(e){return null;}
-  if(!manifest||Date.now()-manifest.at>120000||manifest.generation!==(cache.get('admin-index:generation')||'0'))return null;
-  try{const parts=[];for(let i=0;i<manifest.parts;i++){const part=cache.get('admin-index:'+manifest.id+':'+i);if(part===null||part===undefined)return null;parts.push(part);}return {items:JSON.parse(parts.join('')),at:manifest.at};}catch(e){return null;}
+  if(!manifest||Date.now()-manifest.at>300000||manifest.generation!==(cache.get('admin-index:generation')||'0'))return null;
+  try{const keys=Array.from({length:manifest.parts},(_,i)=>'admin-index:'+manifest.id+':'+i),parts=cache.getAll?cache.getAll(keys):Object.fromEntries(keys.map(k=>[k,cache.get(k)]));if(keys.some(k=>typeof parts[k]!=='string'))return null;return {items:JSON.parse(keys.map(k=>parts[k]).join('')),at:manifest.at};}catch(e){return null;}
 }
 function adminIndex_(fresh){
   if(!fresh){const hit=adminIndexRead_();if(hit)return hit;}
@@ -228,8 +228,9 @@ function adminIndex_(fresh){
   const at=Date.now(),id=Utilities.getUuid(),json=JSON.stringify(items),parts=Math.ceil(json.length/20000);
   // Small chunks fit Apps Script's per-entry limit even with Vietnamese Unicode.
   if(parts<=100&&generation===(cache.get('admin-index:generation')||'0')){
-    for(let i=0;i<parts;i++)cache.put('admin-index:'+id+':'+i,json.slice(i*20000,(i+1)*20000),120);
-    if(generation===(cache.get('admin-index:generation')||'0'))cache.put('admin-index:manifest',JSON.stringify({id,parts,at,generation}),120);
+    const values={};for(let i=0;i<parts;i++)values['admin-index:'+id+':'+i]=json.slice(i*20000,(i+1)*20000);
+    if(cache.putAll)cache.putAll(values,300);else Object.entries(values).forEach(([k,v])=>cache.put(k,v,300));
+    if(generation===(cache.get('admin-index:generation')||'0'))cache.put('admin-index:manifest',JSON.stringify({id,parts,at,generation}),300);
   }
   return {items,at};
 }
@@ -394,7 +395,7 @@ if(typeof CONFIG!=='undefined'&&!ROSTER_BASE)rosterConfigure_(CONFIG);
 function weeklyExportData_(token,ticket,day,leader){
   adminSession_(token,ticket);
   if(typeof leader!=='string'||(leader&&!CONFIG.province.includes(leader)))throw Error('Lãnh đạo được chọn không hợp lệ.');
-  const week=weeklyWeek_(day),data=scheduleOverview(week);
+  const week=weeklyWeek_(day),data=scheduleOverview(week,true);
   const events=data.busy.filter(e=>!leader||e.province.includes(leader)||!e.participantsKnown);
   if(!events.length)throw Error('Không có lịch phù hợp với bộ lọc để xuất file.');
   return {week,events};
