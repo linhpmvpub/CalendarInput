@@ -3,7 +3,7 @@ const code=fs.readFileSync(__dirname+'/../apps-script/Code.gs','utf8')+'\n'+fs.r
 const rows=[],cache=new Map(),props=new Map([['SHEET_ID','test']]);
 let initialized=false;
 const sheet={getMaxColumns:()=>100,insertColumnsAfter(){},getLastRow:()=>rows.length,getLastColumn:()=>rows[0]?.length||0,setFrozenRows:()=>{},getRange(r,c,n=1,m=1){return {setValues(v){v.forEach((line,i)=>{rows[r-1+i]??=[];line.forEach((v,j)=>rows[r-1+i][c-1+j]=v);});},getValues(){return Array.from({length:n},(_,i)=>Array.from({length:m},(_,j)=>rows[r-1+i]?.[c-1+j]??''));},setNumberFormat(){},setValue(v){rows[r-1]??=[];rows[r-1][c-1]=v;},createTextFinder(id){return {matchEntireCell(){return this;},findNext(){const idx=rows.findIndex((v,i)=>i>=r-1&&v[c-1]===id);return idx<0?null:{getRow:()=>idx+1};}};}};}};
-const context={assert,console,ensureEditCode_:()=> 'private-edit-code',Calendar:{Events:{get(){throw Error('404 not found');},insert(){throw Error('Unexpected event creation');},list(){return {items:[]};}}},Utilities:{DigestAlgorithm:{SHA_256:'sha256'},getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>[...crypto.createHash(a).update(s).digest()],formatDate:(d,tz,pattern)=>{const s=new Date(+d+7*3600000).toISOString();return pattern==='yyyy-MM-dd'?s.slice(0,10):s.slice(0,16);}},CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},SpreadsheetApp:{openById:()=>({getSheetByName:()=>initialized?sheet:null,insertSheet:()=>{initialized=true;return sheet;}}),flush(){}}};
+const context={assert,clearDisplayCache:()=>{for(const k of cache.keys())if(k.startsWith('calendar-display:'))cache.delete(k);},console,ensureEditCode_:()=> 'private-edit-code',Calendar:{Events:{get(){throw Error('404 not found');},insert(){throw Error('Unexpected event creation');},list(){return {items:[]};}}},Utilities:{DigestAlgorithm:{SHA_256:'sha256'},getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>[...crypto.createHash(a).update(s).digest()],formatDate:(d,tz,pattern)=>{const s=new Date(+d+7*3600000).toISOString();return pattern==='yyyy-MM-dd'?s.slice(0,10):s.slice(0,16);}},CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v)})},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},SpreadsheetApp:{openById:()=>({getSheetByName:()=>initialized?sheet:null,insertSheet:()=>{initialized=true;return sheet;}}),flush(){}}};
 vm.runInNewContext(code+`
 CONFIG.province=['Nguyễn A'];CONFIG.office=['Trần B'];CONFIG.specialists=['Lê C'];
 const data={province:['Nguyễn A'],office:[],specialists:[],start:'2026-12-01T08:00',end:'2026-12-01T09:00',title:'Họp',place:'Phòng họp',name:'Người đăng ký',mode:'fixed',timeNote:'',docs:'',website:''};
@@ -77,13 +77,13 @@ for(const start of ['11:30','12:00','14:00','17:29'])assert.equal(webRecord_({..
 for(const start of ['17:30','18:00','23:30'])assert.throws(()=>webRecord_({...data,start:'2026-12-01T'+start,end:''}),/17h30/);
 assert.equal(webRecord_({...data,start:'2026-12-01T18:00',end:'2026-12-01T19:00'})[Q.end].toISOString(),'2026-12-01T12:00:00.000Z');
 assert.equal(webRecord_({...data,mode:'flexible',end:''})[Q.end],'');
-Calendar.Events.list=()=>({items:[{...entries[0],extendedProperties:{private:{people:JSON.stringify(['province:Nguyễn A']),endEstimated:'true'}}},{...entries[1],description:'Lãnh đạo UBND tỉnh: Nguyễn A',extendedProperties:undefined}]});
+clearDisplayCache();Calendar.Events.list=()=>({items:[{...entries[0],extendedProperties:{private:{people:JSON.stringify(['province:Nguyễn A']),endEstimated:'true'}}},{...entries[1],description:'Lãnh đạo UBND tỉnh: Nguyễn A',extendedProperties:undefined}]});
 const details=scheduleAvailability('2026-12-01',{province:[],office:[],specialists:[]});
 assert.equal(details.busy[0].endEstimated,true);
 assert.deepEqual(details.busy[1].province,['Nguyễn A']);
 assert.throws(()=>scheduleAvailability('2026-12-01',{province:['Unknown'],office:[],specialists:[]}));
 // Full overview includes free events without reserving their time, and excludes cancelled events.
-Calendar.Events.list=()=>({items:[...entries,{...entries[0],status:'cancelled',summary:'Cancelled'}]});
+clearDisplayCache();Calendar.Events.list=()=>({items:[...entries,{...entries[0],status:'cancelled',summary:'Cancelled'}]});
 const overview=scheduleOverview('2026-12-01');
 assert.equal(overview.busy.length,4);
 assert.ok(overview.busy.some(e=>e.transparent&&e.blocksTime===false));
@@ -97,7 +97,7 @@ const detailed={...entries[0],location:'Phòng họp 3',description:[
   'Chuyên viên chủ trì: CV D','Chuyên viên phối hợp: Lê C','Người đăng ký: Người thử',
   'Tài liệu: https://example.test/document','Mã đăng ký: do-not-return','Mã chỉnh sửa: secret-do-not-return',
   'Ghi chú riêng: do-not-return'].join('\\n')};
-Calendar.Events.list=()=>({items:[detailed]});
+clearDisplayCache();Calendar.Events.list=()=>({items:[detailed]});
 const full=scheduleOverview('2026-12-01').busy[0];
 assert.deepEqual(full.office,['Trần B']);assert.deepEqual(full.specialists,['CV D','Lê C']);
 assert.deepEqual(full.specialistLead,['CV D']);assert.deepEqual(full.specialistSupport,['Lê C']);assert.equal(full.specialistRolesKnown,true);
@@ -109,7 +109,7 @@ const rolesOnly=overviewDetails_({...entries[0],description:'Chuyên viên chủ
 assert.deepEqual(rolesOnly.specialists,['CV D','Lê C']);
 const thin=scheduleAvailability('2026-12-01',{province:[],office:[],specialists:[]}).busy[0];assert.equal(thin.documents,undefined);assert.equal(thin.office,undefined);
 
-Calendar.Events.list=()=>{throw Error('API unavailable');};
+clearDisplayCache();Calendar.Events.list=()=>{throw Error('API unavailable');};
 assert.throws(()=>scheduleAvailability('2026-12-01',{province:[],office:[],specialists:[]}));
 `,context);
 console.log('Web API checks passed: optional end, morning/afternoon end defaults, meeting details, leader metadata, filtering, pagination, retries and privacy');
