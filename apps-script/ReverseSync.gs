@@ -116,7 +116,8 @@ function syncCalendarToSheet_(){
     const sheets=[],refs=[],ids=new Set();
     ss.getSheets().forEach(sheet=>{
       if(sheet.getLastRow()<1||[RS.health,RS.log].includes(sheet.getName()))return;
-      let values=sheet.getDataRange().getValues(),h=values[0];
+      // Inspect the header before reading data: growing logs/reports are not registrations.
+      let h=sheet.getRange(1,1,1,sheet.getLastColumn()).getValues()[0],values;
       if(!Object.values(Q).every(k=>h.includes(k))||!META.every(k=>h.includes(k)))return;
       h=reverseHeaders_(sheet,[...RS.columns,...Object.values(SPECIALIST_ROLES),'Người đăng ký','Loại thời gian','Cách xác định giờ kết thúc','Đăng ký ban đầu (JSON)']);values=sheet.getDataRange().getValues();const state={sheet,h,values};sheets.push(state);
       for(let i=1;i<values.length;i++){
@@ -175,7 +176,8 @@ function syncCalendarToSheet_(){
           if(action==='ĐÃ THAY ĐỔI'||action==='ĐÃ KHÔI PHỤC')write('Phát hiện thay đổi lúc',new Date());
           write(META[1],'ĐÃ LÊN LỊCH');
           const record=Object.fromEntries(h.map((name,i)=>[name,row[i]])),fields=reverseCurrentFields_(record,event,snap);
-          primaryUpdates.push({sheet:state.sheet,row:ref.index+1,h,fields});
+          const changedFields=Object.fromEntries(Object.entries(fields).filter(([name,value])=>value instanceof Date?!(record[name] instanceof Date)||+record[name]!==+value:reverseText_(record[name])!==reverseText_(value)));
+          if(Object.keys(changedFields).length)primaryUpdates.push({sheet:state.sheet,row:ref.index+1,h,fields:changedFields});
           const current=[snap.data.title,snap.start,snap.end,snap.data.place,snap.data.people];
           ['Nội dung trên Calendar','Bắt đầu trên Calendar','Kết thúc trên Calendar','Địa điểm trên Calendar','Thành phần trên Calendar'].forEach((n,i)=>write(n,current[i]));
           write('Ghi chú đồng bộ ngược',snap.data.allDay?'Lịch cả ngày; ngày kết thúc trên Calendar là mốc loại trừ.':action==='ĐÃ THAY ĐỔI'?'Đã cập nhật các cột hiện hành từ Calendar; bản gốc được lưu riêng trong Đăng ký ban đầu (JSON).':restored?'Sự kiện đã tồn tại trở lại trên Calendar.':'');
