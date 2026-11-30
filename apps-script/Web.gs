@@ -125,9 +125,9 @@ function webVerifyDates_(sheet,row,headers,record){
   }
 }
 
-function scheduleAvailability(day,selection) {return calendarView_(day,selection,false);}
+function scheduleAvailability(day,selection,fresh) {return calendarView_(day,selection,false,fresh===true);}
 // Public week overview includes explicit meeting fields; never return raw descriptions or private metadata.
-function scheduleOverview(day) {return calendarView_(day,{province:[],office:[],specialists:[]},true);}
+function scheduleOverview(day,fresh) {return calendarView_(day,{province:[],office:[],specialists:[]},true,fresh===true);}
 function overviewDetails_(event){
   const clean={...event,description:specialistLabelText_(weeklyPlain_(event.description))},people=weeklyPeople_(clean);
   const lines=clean.description.split(/\r?\n/).map(line=>line.trim());
@@ -146,7 +146,40 @@ function overviewDetails_(event){
     location:weeklyPlain_(event.location).slice(0,2000),registrant:field(['Người đăng ký'],120),
     unit:field([Q.unit],300),documents:field(['Tài liệu',Q.docs],2000)};
 }
-function calendarView_(day,selection,includeFree) {
+// Read-only display cache. Never used by conflict checks, mutations or exports.
+// Immutable chunks plus a manifest avoid partial/mixed snapshots; eviction is a miss.
+function calendarDisplaySnapshot_(day,start,end,fresh){
+  const p=PropertiesService.getScriptProperties(),generation=p.getProperty('PUBLICATION_REVISION')||'';
+  const key='calendar-display:v1:'+Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,JSON.stringify([CONFIG.calendarId,day,generation,p.getProperty('ROSTER_VERSION')||''])).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+  let cache;
+  try{
+    cache=CacheService.getScriptCache();
+    if(!fresh){
+      const m=JSON.parse(cache.get(key)||'null');
+      if(m&&Number.isInteger(m.parts)&&m.parts>=1&&m.parts<=50&&Date.now()-m.at<60000){
+        const keys=Array.from({length:m.parts},(_,i)=>key+':'+m.id+':'+i),parts=cache.getAll?cache.getAll(keys):Object.fromEntries(keys.map(k=>[k,cache.get(k)]));
+        if(keys.every(k=>typeof parts[k]==='string')){const hit=JSON.parse(keys.map(k=>parts[k]).join(''));if(Array.isArray(hit.items))return hit;}
+      }
+    }
+  }catch(ignore){} // Cache availability must never prevent displaying the calendar.
+  const items=[];let pageToken,pages=0;
+  do{
+    const result=Calendar.Events.list(CONFIG.calendarId,{timeMin:start.toISOString(),timeMax:end.toISOString(),singleEvents:true,showDeleted:false,maxResults:2500,timeZone:'Asia/Ho_Chi_Minh',...(pageToken?{pageToken}:{})});
+    (result.items||[]).forEach(e=>items.push(Object.fromEntries(['status','summary','description','location','start','end','transparency','extendedProperties','colorId'].filter(k=>e[k]!==undefined).map(k=>[k,e[k]]))));
+    pageToken=result.nextPageToken;if(pageToken&&++pages>=4)throw Error('Lịch có quá nhiều sự kiện. Vui lòng liên hệ bộ phận tổng hợp.');
+  }while(pageToken);
+  const result={items,updatedAt:new Date().toISOString()};
+  try{
+    const json=JSON.stringify(result),parts=Math.ceil(json.length/20000),id=Utilities.getUuid();
+    if(cache&&parts<=50&&generation===(p.getProperty('PUBLICATION_REVISION')||'')){
+      const values={};for(let i=0;i<parts;i++)values[key+':'+id+':'+i]=json.slice(i*20000,(i+1)*20000);
+      if(cache.putAll)cache.putAll(values,60);else Object.entries(values).forEach(([k,v])=>cache.put(k,v,60));
+      cache.put(key,JSON.stringify({id,parts,at:Date.now()}),60);
+    }
+  }catch(ignore){}
+  return result;
+}
+function calendarView_(day,selection,includeFree,fresh) {
   const start=webDate_(day+'T00:00'),end=new Date(+start+7*86400000);
   if(!selection||typeof selection!=='object')throw Error('Thành phần không hợp lệ.');
   const people=[];
@@ -154,10 +187,8 @@ function calendarView_(day,selection,includeFree) {
     if(!Array.isArray(selection[k])||selection[k].length>CONFIG[k].length||selection[k].some(n=>!CONFIG[k].includes(n)))throw Error('Thành phần không hợp lệ.');
     [...new Set(selection[k])].forEach(n=>people.push(k+':'+n));
   });
-  const busy=[];let pageToken,pages=0;
-  do{
-    const result=Calendar.Events.list(CONFIG.calendarId,{timeMin:start.toISOString(),timeMax:end.toISOString(),singleEvents:true,showDeleted:false,maxResults:2500,timeZone:'Asia/Ho_Chi_Minh',...(pageToken?{pageToken}:{})});
-    for(const e of result.items||[]){
+  const snapshot=calendarDisplaySnapshot_(day,start,end,fresh),busy=[];
+  for(const e of snapshot.items){
       if(e.status==='cancelled'||(!includeFree&&e.transparency==='transparent'))continue;
       const currentPeople=colorParticipants_(e),others=currentPeople?Object.entries(currentPeople).flatMap(([k,names])=>names.map(n=>k+':'+n)):null;
       if(selection.province.length&&!provinceConflict_(people,e))continue;
@@ -175,8 +206,5 @@ function calendarView_(day,selection,includeFree) {
       const color=colorEvent_(e);
       busy.push({...(includeFree?overviewDetails_(e):{}),blocksTime,transparent:e.transparency==='transparent',color:color?{...color,...COLOR_STYLE[color.id]}:null,start:a.toISOString(),end:b.toISOString(),title:String(e.summary||'(Chưa có nội dung)').slice(0,5000),province,leaderRank:timelineLeaderRank_(province),participantsKnown:Array.isArray(others)||province.length>0,endEstimated:props.endEstimated==='true',allDay:!e.start.dateTime});
     }
-    pageToken=result.nextPageToken;pages++;
-    if(pageToken&&pages>=4)throw Error('Lịch có quá nhiều sự kiện. Vui lòng liên hệ bộ phận tổng hợp.');
-  }while(pageToken);
-  return {day,busy,updatedAt:new Date().toISOString(),filtered:selection.province.length>0,conflictScope:'province'};
+  return {day,busy,updatedAt:snapshot.updatedAt,filtered:selection.province.length>0,conflictScope:'province'};
 }
