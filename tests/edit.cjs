@@ -172,3 +172,14 @@ const orderedPdf=context.weeklyPdfHtml_('2026-11-30','',orderedPdfEvents.slice()
 const positions=orderedPdfEvents.map(e=>orderedPdf.indexOf(e.title));assert.ok(positions.every((pos,i)=>pos>=0&&(!i||pos>positions[i-1])));
 assert.equal(context.timelineLeaderRank_(['P4','P0']),0);
 console.log('PDF order passed: same-time events use configured leader precedence without repeating provincial attendees in the last column.');
+
+// Excel shares PDF filter/auth and produces real OOXML, merged rows, text-only cells.
+vm.runInContext("CONFIG.province=['Nguyễn A','Nguyễn B'];",context);
+const excelFiles={};context.Utilities.newBlob=(body,mime,name)=>({body,mime,name});context.Utilities.zip=files=>{files.forEach(f=>excelFiles[f.name]=f.body);return {getBytes:()=>[80,75,3,4]};};
+context.scheduleOverview=()=>({busy:[pdfEvent,{...pdfEvent,title:'Excluded',province:['Nguyễn B']},{...pdfEvent,title:'=HYPERLINK("bad")',start:'2026-12-01T07:00:00Z',end:'2026-12-01T08:00:00Z'}]});
+const excelSession=context.scheduleAdminLogin(token,adminPassword,true);
+assert.throws(()=>context.scheduleAdminExportExcel(token,'bad','2026-12-01',''),/hết hạn/);
+const excel=context.scheduleAdminExportExcel(token,excelSession.ticket,'2026-12-01','Nguyễn A');
+assert.match(excel.filename,/\.xlsx$/);assert.match(excel.mime,/spreadsheetml/);const sheetXml=excelFiles['xl/worksheets/sheet1.xml'];assert.ok(!sheetXml.includes('Excluded'));assert.ok(sheetXml.includes('08h00:'));assert.ok(!sheetXml.includes('11h30'));assert.ok(sheetXml.includes('A5:A6'));assert.ok(sheetXml.includes('orientation="portrait"'));assert.ok(sheetXml.includes('LĐVP + CV'));assert.ok(!sheetXml.includes('<f>'));assert.ok(sheetXml.includes('HYPERLINK'));assert.ok(!sheetXml.includes('Tối'));
+if(process.env.XLSX_FIXTURE)fs.writeFileSync(process.env.XLSX_FIXTURE,JSON.stringify(excelFiles));
+console.log('Excel passed: authorization, leader filtering, native XLSX parts, merged day, portrait print and formula-safe text.');
