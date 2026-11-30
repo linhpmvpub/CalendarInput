@@ -61,3 +61,8 @@ const originalSnapshot=get('Đăng ký ban đầu (JSON)');changedEvent={...chan
 // A pending web/scheduling transaction cannot be overwritten by reverse sync.
 const pendingCol=sheet.rows[0].length;sheet.rows[0].push('Giao dịch chỉnh sửa');sheet.rows[1][pendingCol]='pending';changedEvent={...changedEvent,summary:'Không ghi đè giao dịch'};run('syncCalendarToSheet_()');assert.equal(get('Nội dung'),'Thay đổi tiếp');assert.equal(props.get('REVERSE_SYNC_TOKEN'),'');sheet.rows[1][pendingCol]='';run('syncCalendarToSheet_()');assert.equal(get('Nội dung'),'Không ghi đè giao dịch');
 console.log('Current content consistency passed: inputs/mirrors, role ordering, original history, repeated sync and pending-transaction isolation.');
+
+// Large unrelated report/log tabs must never have their data loaded by reverse sync.
+const unrelated=new Sheet('Nhật ký lớn',[['Thời điểm','Nội dung'],['now','log']]);unrelated.getDataRange=()=>{throw Error('Read unrelated data');};sheets.push(unrelated);
+changedEvent=null;listMode='full';assert.equal(run('syncCalendarToSheet_()').ok,true);
+console.log('Performance: unrelated tabs read headers only.');
