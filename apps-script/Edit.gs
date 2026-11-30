@@ -292,11 +292,7 @@ function scheduleAdminPlan(token,ticket,id,revision,operation,action,reason){
 /* Admin-only PDF. Use a fresh Calendar read, never client-supplied event contents.
    Conversion returns bytes directly; no public Drive file or temporary Sheet. */
 function scheduleAdminExportPdf(token,ticket,day,leader){
-  adminSession_(token,ticket);
-  if(typeof leader!=='string'||(leader&&!CONFIG.province.includes(leader)))throw Error('Lãnh đạo được chọn không hợp lệ.');
-  const week=weeklyWeek_(day),data=scheduleOverview(week);
-  const events=data.busy.filter(e=>!leader||e.province.includes(leader)||!e.participantsKnown);
-  if(!events.length)throw Error('Không có lịch phù hợp với bộ lọc để xuất PDF.');
+  const {week,events}=weeklyExportData_(token,ticket,day,leader);
   const html=weeklyPdfHtml_(week,leader,events);
   if(html.length>1500000)throw Error('Lịch tuần quá lớn để xuất một file. Hãy lọc theo từng lãnh đạo.');
   const bytes=Utilities.newBlob(html,'text/html','lich-tuan.html').getAs('application/pdf').getBytes();
@@ -392,3 +388,20 @@ function rosterSheetNames_(ss){
   }
 }
 if(typeof CONFIG!=='undefined'&&!ROSTER_BASE)rosterConfigure_(CONFIG);
+
+// Both exports use identical authorization, Calendar snapshot and leader filtering.
+function weeklyExportData_(token,ticket,day,leader){
+  adminSession_(token,ticket);
+  if(typeof leader!=='string'||(leader&&!CONFIG.province.includes(leader)))throw Error('Lãnh đạo được chọn không hợp lệ.');
+  const week=weeklyWeek_(day),data=scheduleOverview(week);
+  const events=data.busy.filter(e=>!leader||e.province.includes(leader)||!e.participantsKnown);
+  if(!events.length)throw Error('Không có lịch phù hợp với bộ lọc để xuất file.');
+  return {week,events};
+}
+function scheduleAdminExportExcel(token,ticket,day,leader){
+  const {week,events}=weeklyExportData_(token,ticket,day,leader);
+  const bytes=weeklyXlsx_(week,leader,events).getBytes();
+  adminSession_(token,ticket);
+  const suffix=leader?'-'+leader.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[đĐ]/g,'d').replace(/[^a-zA-Z0-9]+/g,'-').replace(/^-|-$/g,''):'';
+  return {filename:'Lich-cong-tac-'+week+suffix+'.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',base64:Utilities.base64Encode(bytes)};
+}
