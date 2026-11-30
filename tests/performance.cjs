@@ -1,0 +1,20 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const files=['Code.gs','Web.gs','WeeklyReport.gs'];
+const cache=new Map(),props=new Map();let calls=0,fail=false,cacheFail=false,now=Date.now();
+class Clock extends Date{static now(){return now;}}
+const event={summary:'Họp thử',description:'Lãnh đạo UBND tỉnh: A',start:{dateTime:'2026-12-01T08:00:00+07:00'},end:{dateTime:'2026-12-01T09:00:00+07:00'},attendees:[{email:'secret@example.test'}]};
+const ctx={Date:Clock,console,Utilities:{DigestAlgorithm:{SHA_256:'sha256'},getUuid:()=>crypto.randomUUID(),computeDigest:(a,s)=>[...crypto.createHash(a).update(s).digest()],formatDate:(d,t,p)=>new Date(+d+7*3600000).toISOString().slice(0,p==='yyyy-MM-dd'?10:16)},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k)})},CacheService:{getScriptCache:()=>({get:k=>{if(cacheFail)throw Error('cache down');return cache.get(k);},getAll:ks=>Object.fromEntries(ks.map(k=>[k,cache.get(k)])),put:(k,v)=>{if(cacheFail)throw Error('cache down');cache.set(k,v);},putAll:vs=>Object.entries(vs).forEach(([k,v])=>cache.set(k,v))})},Calendar:{Events:{list(){calls++;if(fail)throw Error('Calendar unavailable');return {items:[event]};}}}};
+vm.createContext(ctx);vm.runInContext(files.map(f=>fs.readFileSync('apps-script/'+f,'utf8')).join('\n'),ctx);vm.runInContext("CONFIG.province=['A','B'];CONFIG.office=['O'];CONFIG.specialists=['C'];",ctx);
+const selected={province:['A'],office:[],specialists:[]};
+ctx.scheduleAvailability('2026-12-01',selected);assert.equal(calls,1);
+ctx.scheduleAvailability('2026-12-01',{...selected,province:['B']});ctx.scheduleOverview('2026-12-01');assert.equal(calls,1,'filters and overview reuse one Calendar fetch');
+assert.ok(![...cache.values()].join('').includes('secret@example.test'));
+ctx.scheduleOverview('2026-12-01',true);assert.equal(calls,2,'manual fresh bypasses cache');
+props.set('PUBLICATION_REVISION','edited');ctx.scheduleOverview('2026-12-01');assert.equal(calls,3,'saved edit invalidates display');
+props.set('ROSTER_VERSION','renamed');ctx.scheduleOverview('2026-12-01');assert.equal(calls,4);
+now+=61000;ctx.scheduleOverview('2026-12-01');assert.equal(calls,5,'expiry enforced even if cache keeps old entries');
+const manifestKey=[...cache.keys()].find(k=>{try{return JSON.parse(cache.get(k)).at===now;}catch{return false;}});const manifest=JSON.parse(cache.get(manifestKey));cache.delete(manifestKey+':'+manifest.id+':0');
+ctx.scheduleOverview('2026-12-01');assert.equal(calls,6,'missing chunk causes complete refetch');
+fail=true;assert.throws(()=>ctx.scheduleOverview('2026-12-01',true),/unavailable/);assert.equal(calls,7,'fresh failures cannot return stale data');
+fail=false;cacheFail=true;assert.equal(ctx.scheduleOverview('2026-12-01').busy.length,1);assert.equal(calls,8,'cache outage falls back to live API');
+console.log('Display performance passed: 3 views = 1 Calendar read; fresh bypass, edit/roster invalidation, expiry, eviction, API failures, cache outage, privacy.');
