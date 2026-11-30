@@ -197,7 +197,7 @@ function showPortal(view){const board=view==='overview';$('overview').hidden=!bo
 function setOverviewWeek(day){if(!day)return;overviewWeek=overviewMonday(day);$('overview-date').value=day;loadOverview();}
 function loadOverview(fresh=false){
   if(!overviewWeek)return;const serial=++overviewSerial;overviewLoading=true;overviewError='';if(overviewData?.day!==overviewWeek)overviewData=null;$('overview-refresh').disabled=true;renderOverview();
-  google.script.run.withSuccessHandler(result=>{if(serial!==overviewSerial)return;overviewData=result;overviewLoading=false;$('overview-refresh').disabled=false;renderOverview();}).withFailureHandler(()=>{if(serial!==overviewSerial)return;overviewLoading=false;overviewError='Chưa tải được lịch tuần. Bấm Làm mới để thử lại; hiện chưa thể xác định khung giờ trống.';$('overview-refresh').disabled=false;renderOverview();}).scheduleOverview(overviewWeek,fresh===true);
+  google.script.run.withSuccessHandler(result=>{if(serial!==overviewSerial)return;overviewData=result;overviewLoading=false;$('overview-refresh').disabled=false;renderOverview();}).withFailureHandler(()=>{if(serial!==overviewSerial)return;overviewLoading=false;overviewData=null;overviewError='Chưa tải được lịch tuần. Bấm Làm mới để thử lại; hiện chưa thể xác định khung giờ trống.';$('overview-refresh').disabled=false;renderOverview();}).scheduleOverview(overviewWeek,fresh===true);
 }
 function overviewNode(tag,cls,text){const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n;}
 function overviewPeopleBlock(event){
