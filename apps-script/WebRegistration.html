@@ -258,7 +258,8 @@ function renderOverview(){
 $('portal-admin').onclick=()=>showPortal('admin');
 $('portal-register').onclick=()=>showPortal('register');$('portal-overview').onclick=()=>showPortal('overview');$('overview-refresh').onclick=loadOverview;$('overview-leader').onchange=renderOverview;
 $('overview-prev').onclick=()=>setOverviewWeek(addDays(overviewWeek,-7));$('overview-next').onclick=()=>setOverviewWeek(addDays(overviewWeek,7));$('overview-today').onclick=()=>setOverviewWeek(vnDay(new Date()));$('overview-date').onchange=()=>{if($('overview-date').value)setOverviewWeek($('overview-date').value);};
-setInterval(()=>{if(document.hidden||sending||editLoading)return;if(!$('overview').hidden&&!overviewLoading)loadOverview();else if(!$('admin-panel').hidden&&adminTicket&&!adminListLoading)loadAdminList(true);else if(!$('registration-panel').hidden)loadAvailability();},60000);
+setInterval(()=>{if(document.hidden||sending||editLoading)return;if(!$('overview').hidden&&!overviewLoading)loadOverview();},300000);
+setInterval(()=>{if(document.hidden||sending||editLoading)return;if(!$('admin-panel').hidden&&adminTicket&&!adminListLoading)loadAdminList(true);else if(!$('registration-panel').hidden)loadAvailability();},60000);
 
 function setBusy(value){sending=value;form.inert=value;['plan-hold','plan-push','plan-force','plan-reason','portal-register','portal-overview','portal-admin'].forEach(id=>$(id).disabled=value);$('submit').disabled=value;$('edit-open').disabled=value;$('edit-cancel').disabled=value;$('again').disabled=value;$('admin-logout').disabled=value;$('admin-back').disabled=value;}
 function showReceipt(result,data){
