@@ -17,10 +17,10 @@ for(const m of html.matchAll(/\bid="([^"]+)"/g)){const n=new Element();n.id=m[1]
 const form=nodes.get('registration');form.elements={};for(const k of ['title','place','docs','name','timeNote','mode'])form.elements[k]=new Element('input');form.elements.mode.value='fixed';const modes=[new Element('input'),new Element('input')];modes[0].value='fixed';modes[1].value='flexible';
 nodes.get('admin-scope').value='current';nodes.get('duration').value='60';const codeBox=new Element();
 const document={getElementById:id=>nodes.get(id),createElement:t=>new Element(t),querySelector:sel=>sel==='.receipt-code-box'?codeBox:null,hidden:false};
-const pending=[],timers=new Map();let timerId=0;
+const intervals=[],pending=[],timers=new Map();let timerId=0;
 function runner(ok,fail){return new Proxy({}, {get(t,k){if(k==='withSuccessHandler')return fn=>runner(fn,fail);if(k==='withFailureHandler')return fn=>runner(ok,fn);return (...args)=>pending.push({name:k,args,ok,fail});}});}
 class MockFormData{*[Symbol.iterator](){for(const [k,e] of Object.entries(form.elements))yield [k,e.value];yield ['website',''];yield ['date',nodes.get('date').value];yield ['startTime',nodes.get('start').value];yield ['endTime',nodes.get('end').value];}}
-const ctx={URL,Blob,atob,Uint8Array,document,google:{script:{get run(){return runner();}}},crypto,console,Intl,Date,Map,Set,FormData:MockFormData,setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),setInterval(){},navigator:{}};
+const ctx={URL,Blob,atob,Uint8Array,document,google:{script:{get run(){return runner();}}},crypto,console,Intl,Date,Map,Set,FormData:MockFormData,setTimeout:(fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id;},clearTimeout:id=>timers.delete(id),setInterval(fn,ms){intervals.push({fn,ms});},navigator:{}};
 vm.createContext(ctx);vm.runInContext(script,ctx);
 function take(name){const i=pending.findIndex(p=>p.name===name);assert.ok(i>=0,'Expected RPC '+name);return pending.splice(i,1)[0];}
 function done(name,data){take(name).ok(data);}const submit={preventDefault(){}};
@@ -112,3 +112,17 @@ assert.equal(nodes.get('admin-force-save').hidden,false);form.elements.title.val
 nodes.get('admin-force-save').onclick();const forcedSave=take('scheduleAdminUpdate');assert.equal(forcedSave.args[6],true);assert.equal(forcedSave.args[4],normalSave.args[4]);assert.equal(forcedSave.args[5].title,'Forced updated title');assert.equal(nodes.get('admin-force-save').disabled,true);forcedSave.ok({id:item.id,status:item.status,updated:true,admin:true,item});
 ctx.resetRegistration();assert.equal(nodes.get('admin-force-save').hidden,true);ctx.openRegistration('private-code');done('scheduleEditLoad',{id:item.id,status:item.status,data,revision:'user-rev',scheduled:true});assert.equal(nodes.get('admin-force-save').hidden,true);const rpcCount=pending.length;nodes.get('admin-force-save').onclick();assert.equal(pending.length,rpcCount);
 console.log('Force-save UI passed: admin-only button, conflict retry, edited payload, explicit override and busy lock.');
+
+// Read traffic: five-minute polling, selection deduplication, and explicit fresh reads.
+assert.equal(intervals.length,2);assert.ok(intervals.every(t=>t.ms===300000));
+pending.length=0;timers.clear();vm.runInContext("availabilitySelectionKey='';availabilityPendingKey=''",ctx);
+let selection={province:['Lãnh đạo thử'],office:[],specialistLead:[],specialistSupport:[],specialists:[]};
+ctx.chosen=()=>selection;ctx.updateSelection();
+const debounce=[...timers.values()].find(t=>t.ms===450);assert.ok(debounce);debounce.fn();
+const availabilityRpc=take('scheduleAvailability');ctx.loadAvailability();assert.ok(!pending.some(p=>p.name==='scheduleAvailability'));
+availabilityRpc.ok({busy:[],updatedAt:new Date().toISOString()});timers.clear();
+selection={...selection,office:['Văn phòng thử'],specialists:['CV thử'],specialistSupport:['CV thử']};ctx.updateSelection();
+assert.ok(![...timers.values()].some(t=>t.ms===450),'office/staff selection with the same leaders must not fetch Calendar again');
+nodes.get('refresh').onclick();assert.equal(take('scheduleAvailability').args[2],true);
+nodes.get('overview-refresh').onclick();assert.equal(take('scheduleOverview').args[1],true);
+console.log('Read traffic passed: five-minute polling, irrelevant selection reuse, duplicate read suppression, fresh manual refresh.');
