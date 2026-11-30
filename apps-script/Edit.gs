@@ -85,12 +85,12 @@ function editFinish_(ref,tx,event){
   editHeaders_(ref.sheet);ref=editRead_(ref.sheet,ref.row);
   const record=webRecord_(tx.data),ss=SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID'));
   if(!ref.record[EDIT.original])editPut_(ref,EDIT.original,JSON.stringify(tx.original||tx.before));
-  const entries={...record,[META[1]]:event?'ĐÃ LÊN LỊCH':tx.keepWaiting?(tx.waitingStatus||'CHỜ XẾP LỊCH'):'CHỜ XẾP NGÀY',[META[2]]:event?event.id:'',[META[3]]:tx.admin?'Đã chỉnh sửa bởi quản trị trên website.'+(tx.keepWaiting?' Giữ nguyên trạng thái chờ, chưa đẩy lên Calendar.':''):'Đã chỉnh sửa từ website.'};
+  const entries={...record,[META[1]]:event?'ĐÃ LÊN LỊCH':tx.keepWaiting?(tx.waitingStatus||'CHỜ XẾP LỊCH'):'CHỜ XẾP NGÀY',[META[2]]:event?event.id:'',[META[3]]:tx.admin?'Đã chỉnh sửa bởi quản trị trên website.'+(tx.forceConflict?' Lưu ngoại lệ: bỏ qua kiểm tra trùng lịch Lãnh đạo UBND tỉnh.':'')+(tx.keepWaiting?' Giữ nguyên trạng thái chờ, chưa đẩy lên Calendar.':''):'Đã chỉnh sửa từ website.'};
   // Preserve unit information and unrelated Sheet columns.
   delete entries[Q.unit];Object.entries(entries).forEach(([k,value])=>editPut_(ref,k,value));
   const log=ss.getSheetByName(EDIT.log)||ss.insertSheet(EDIT.log),headers=['Mã thao tác','Thời điểm','Mã đăng ký','Người đăng ký','Trước chỉnh sửa (JSON)','Sau chỉnh sửa (JSON)','Vai trò chỉnh sửa'];reverseHeaders_(log,headers);
   const duplicate=log.getLastRow()>1?log.getRange(2,1,log.getLastRow()-1,1).createTextFinder(tx.operation).matchEntireCell(true).findNext():null;
-  if(!duplicate){log.getRange(log.getLastRow()+1,1,1,headers.length).setValues([[tx.operation,new Date(tx.at),ref.record[META[0]],safe_(record['Người đăng ký']),JSON.stringify(tx.before),JSON.stringify(tx.data),tx.admin?'QUẢN TRỊ':'MÃ RIÊNG']]);log.getRange(2,2,log.getLastRow()-1,1).setNumberFormat('dd/MM/yyyy HH:mm:ss');}
+  if(!duplicate){log.getRange(log.getLastRow()+1,1,1,headers.length).setValues([[tx.operation,new Date(tx.at),ref.record[META[0]],safe_(record['Người đăng ký']),JSON.stringify(tx.before),JSON.stringify(tx.data),tx.admin?(tx.forceConflict?'QUẢN TRỊ · LƯU DÙ TRÙNG LỊCH':'QUẢN TRỊ'):'MÃ RIÊNG']]);log.getRange(2,2,log.getLastRow()-1,1).setNumberFormat('dd/MM/yyyy HH:mm:ss');}
   // Refresh Calendar mirror immediately; five-minute polling continues independently.
   if(event){const h=reverseHeaders_(ref.sheet,RS.columns);ref.h=h;const snap=reverseSnapshot_(event);const mirror={'Trạng thái Calendar':'ĐÃ LÊN LỊCH','Nội dung trên Calendar':snap.data.title,'Bắt đầu trên Calendar':snap.start,'Kết thúc trên Calendar':snap.end,'Địa điểm trên Calendar':snap.data.place,'Thành phần trên Calendar':snap.data.people,'Calendar cập nhật lúc':snap.updated,'Phát hiện thay đổi lúc':new Date(tx.at),'Lần kiểm tra Calendar':new Date(),'Link Calendar':snap.link,'Ghi chú đồng bộ ngược':'Đã chỉnh sửa từ website; xem Nhật ký chỉnh sửa.','Dấu đồng bộ Calendar':snap.hash};Object.entries(mirror).forEach(([k,x])=>editPut_(ref,k,x));}
   editPut_(ref,EDIT.last,tx.operation);editPut_(ref,EDIT.at,new Date(tx.at));SpreadsheetApp.flush();editPut_(ref,EDIT.pending,'');SpreadsheetApp.flush();
@@ -111,7 +111,8 @@ function scheduleEditLoad(token,code){
 function scheduleUpdate(token,code,revision,operation,data){
   const result=editUpdate_(token,code,revision,operation,data,null);return typeof syncPublication_==='function'?syncPublication_(result):result;
 }
-function editUpdate_(token,code,revision,operation,data,adminId){
+function editUpdate_(token,code,revision,operation,data,adminId,forceConflict){
+  const allowConflict=!!adminId&&forceConflict===true;
   if(typeof operation!=='string'||!/^w[a-f0-9]{32}$/.test(operation))throw Error('Mã thao tác không hợp lệ.');
   const record=webRecord_(data),lock=LockService.getScriptLock();lock.waitLock(30000);
   try{
@@ -124,9 +125,9 @@ function editUpdate_(token,code,revision,operation,data,adminId){
     const next=validate_(record);
     const sameSlot=event&&+next.start===+new Date(event.start.dateTime)&&+next.end===+new Date(event.end.dateTime)&&['province','office','specialists'].every(k=>JSON.stringify(parsePeople_(record[Q[k]]).sort())===JSON.stringify([...before[k]].sort()));
     const keepWaiting=!!adminId&&!event;
-    if(!sameSlot&&!keepWaiting)editConflict_(record,event?.id);
+    if(!sameSlot&&!keepWaiting&&!allowConflict)editConflict_(record,event?.id);
     const original=Object.fromEntries([...Object.values(Q),...Object.values(SPECIALIST_ROLES),'Người đăng ký','Loại thời gian','Gợi ý thời gian'].map(k=>[k,ref.record[k]||'']));
-    const tx={operation,data,before,original,at:new Date().toISOString(),admin:!!adminId,keepWaiting,waitingStatus:keepWaiting?String(ref.record[META[1]]):''};
+    const tx={operation,data,before,original,at:new Date().toISOString(),admin:!!adminId,forceConflict:allowConflict,keepWaiting,waitingStatus:keepWaiting?String(ref.record[META[1]]):''};
     if(!ref.h.includes(EDIT.pending)){editHeaders_(ref.sheet);ref=editRead_(ref.sheet,ref.row);}
     editPut_(ref,EDIT.pending,JSON.stringify(tx));SpreadsheetApp.flush();
     let updated=null;
@@ -247,10 +248,10 @@ function scheduleAdminLoad(token,ticket,id){
   if(ref.record[EDIT.pending]){const lock=LockService.getScriptLock();lock.waitLock(30000);try{adminSession_(token,ticket);ref=adminFind_(id);editRecover_(ref,true);ref=editRead_(ref.sheet,ref.row);}finally{lock.releaseLock();}}
   const event=editEvent_(ref,true);return {roster:rosterPublic_(),canForce:ref.sheet.getName()==='Đăng ký từ website',id,status:String(ref.record[META[1]]),data:editData_(ref.record,event),revision:editRevision_(ref,event),scheduled:!!event,admin:true};
 }
-function scheduleAdminUpdate(token,ticket,id,revision,operation,data){
+function scheduleAdminUpdate(token,ticket,id,revision,operation,data,forceConflict){
   // Authentication must precede lookup, including empty/forged IDs. The core rechecks under lock.
   adminSession_(token,ticket);if(typeof id!=='string'||!/^[a-f0-9]{32,41}$/.test(id))throw Error('Mã đăng ký không hợp lệ.');
-  const result=editUpdate_(token,ticket,revision,operation,data,id);const response={id:result.id,status:result.status,updated:true,admin:true,item:result.item};return typeof syncPublication_==='function'?syncPublication_(response):response;
+  const result=editUpdate_(token,ticket,revision,operation,data,id,forceConflict===true);const response={id:result.id,status:result.status,updated:true,admin:true,item:result.item};return typeof syncPublication_==='function'?syncPublication_(response):response;
 }
 
 /* All scheduling mutations authenticate before lookup and again under the shared lock.
