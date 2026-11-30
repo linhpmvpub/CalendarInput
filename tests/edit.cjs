@@ -97,6 +97,14 @@ context.scheduleAdminUpdate(token,ticket,held.id,adminLoad.revision,heldOp,heldD
 adminLoad=context.scheduleAdminLoad(token,ticket,first.id);
 assert.throws(()=>context.scheduleAdminUpdate(token,ticket,first.id,adminLoad.revision,op(),{...adminLoad.data,province:['Nguyễn A'],start:'2026-12-02T08:00',end:''}),/trùng lịch/);
 assert.throws(()=>context.scheduleAdminUpdate(token,ticket,first.id,adminLoad.revision,op(),{...adminLoad.data,province:['fake']}),/không hợp lệ/);
+// Explicit admin override saves the edited event, while validation and auth remain enforced.
+const forceData={...adminLoad.data,province:['Nguyễn A'],title:'Admin force edited',start:'2026-12-02T08:00',end:''},forceOperation=op();
+assert.throws(()=>context.scheduleAdminUpdate(token,'invalid',first.id,adminLoad.revision,forceOperation,forceData,true),/hết hạn/);
+assert.throws(()=>context.scheduleAdminUpdate(token,ticket,first.id,adminLoad.revision,op(),{...forceData,province:['fake']},true),/không hợp lệ/);
+const forceResult=context.scheduleAdminUpdate(token,ticket,first.id,adminLoad.revision,forceOperation,forceData,true);
+assert.equal(forceResult.status,'ĐÃ LÊN LỊCH');assert.equal(get('Nội dung'),'Admin force edited');
+assert.match(get('Ghi chú xử lý'),/ngoại lệ/);
+const forceAgain=context.scheduleAdminUpdate(token,ticket,first.id,adminLoad.revision,forceOperation,forceData,true);assert.equal(forceAgain.id,first.id);
 const sessionKey='admin:'+context.editHash_(ticket),savedSession=cache.get(sessionKey);cache.set(sessionKey,JSON.stringify({...JSON.parse(savedSession),expires:Date.now()-1}));
 assert.throws(()=>context.scheduleAdminLoad(token,ticket,first.id),/hết hạn/);cache.set(sessionKey,savedSession);
 props.set('ADMIN_EDIT_SECRET',JSON.stringify({...secret,hash:'0'.repeat(64)}));assert.throws(()=>context.scheduleAdminList(token,ticket,{}),/hết hạn/);props.set('ADMIN_EDIT_SECRET',JSON.stringify(secret));
