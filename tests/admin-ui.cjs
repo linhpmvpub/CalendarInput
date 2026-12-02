@@ -31,7 +31,7 @@ nodes.get('portal-admin').onclick();nodes.get('admin-password').value='fixture-p
 done('scheduleAdminLogin',{ticket:'s'.repeat(72),expires:Date.now()+1800000,index:{items:[item,{...item,id:'b'.repeat(32),start:'',end:'',title:'Chờ xếp lịch',scheduled:false,status:'CHỜ XẾP LỊCH'}],at:Date.now()}});
 assert.equal(nodes.get('admin-list').children.length,2);assert.match(nodes.get('admin-status').textContent,/2 \/ 2/);
 const beforeSearch=pending.length;nodes.get('admin-query').value='hop kiem thu';nodes.get('admin-query').oninput();assert.equal(nodes.get('admin-list').children.length,1);assert.equal(pending.length,beforeSearch);
-const row=nodes.get('admin-list').children[0];assert.match(row.children[0].children[0].textContent,/08:00/);row.children.at(-1).onclick();
+const row=nodes.get('admin-list').children[0];assert.match(row.children[0].children[0].textContent,/08:00/);row.children.at(-1).children[0].onclick();
 const data={title:item.title,start:item.start,end:item.end,province:['Lãnh đạo thử'],office:[],specialistLead:[],specialistSupport:[],specialists:[],place:'Phòng thử',name:'Người thử',docs:'',timeNote:'',mode:'fixed'};
 done('scheduleAdminLoad',{id:item.id,status:item.status,data,revision:'rev1',scheduled:true,admin:true});
 assert.equal(form.elements.title.value,item.title);assert.equal(nodes.get('edit-code').value,'');assert.equal(nodes.get('submit').textContent,'Lưu thay đổi');
@@ -137,3 +137,35 @@ deleteRpc.ok({id:item.id,status:'ĐÃ XÓA BỞI QUẢN TRỊ',planAction:'delet
 nodes.get('admin-back').onclick();nodes.get('admin-scope').value='current';nodes.get('admin-scope').onchange();assert.ok(!nodes.get('admin-list').children.some(r=>r.children[1].children[0].textContent===item.title));
 ctx.resetRegistration();ctx.openRegistration('private-code');done('scheduleEditLoad',{id:item.id,status:item.status,data,revision:'public',scheduled:true});nodes.get('plan-delete').onclick();assert.equal(nodes.get('delete-confirm').hidden,true);
 console.log('Delete UI passed: specific record, two-step confirmation, cancel, admin-only controls, busy lock, receipt and active-list removal.');
+
+// Direct list deletion never opens the edit form, checks a fresh revision and
+// preserves the operation across retries. A cancelled read cannot reactivate it.
+ctx.resetRegistration();ctx.clearAdmin();pending.length=0;
+vm.runInContext("adminTicket='test-ticket';adminExpires=Date.now()+60000",ctx);
+nodes.get('admin-query').value='';nodes.get('admin-scope').value='current';
+ctx.applyAdminIndex({items:[item],at:Date.now()});ctx.showPortal('admin');
+const listActions=nodes.get('admin-list').children[0].children.at(-1);
+assert.equal(listActions.children[1].textContent,'Xóa lịch');
+listActions.children[1].onclick();const cancelledRead=take('scheduleAdminLoad');
+assert.equal(nodes.get('registration-panel').hidden,true);assert.equal(nodes.get('admin-delete-accept').disabled,true);
+assert.ok(!pending.some(p=>p.name==='scheduleAdminPlan'));
+nodes.get('admin-delete-cancel').onclick();cancelledRead.ok({data,revision:'cancelled'});
+assert.equal(nodes.get('admin-delete-box').hidden,true);
+nodes.get('admin-delete-accept').onclick();assert.ok(!pending.some(p=>p.name==='scheduleAdminPlan'));
+ctx.openListDelete(item);done('scheduleAdminLoad',{data,revision:'fresh-delete-rev'});
+assert.equal(nodes.get('admin-delete-accept').disabled,false);assert.match(nodes.get('admin-delete-summary').textContent,/08:00/);
+ctx.loadAdminList(true);const staleList=take('scheduleAdminSnapshot');
+nodes.get('admin-delete-accept').onclick();const directDelete=take('scheduleAdminPlan');
+assert.equal(directDelete.args[2],item.id);assert.equal(directDelete.args[3],'fresh-delete-rev');assert.equal(directDelete.args[5],'delete');
+assert.equal(nodes.get('admin-delete-cancel').disabled,true);
+directDelete.fail({message:'Timeout'});nodes.get('admin-delete-accept').onclick();const directRetry=take('scheduleAdminPlan');
+assert.equal(directRetry.args[4],directDelete.args[4]);
+directRetry.ok({item:{...item,removed:true,scheduled:false,status:'ĐÃ XÓA BỞI QUẢN TRỊ'},sync:{ok:true}});
+assert.equal(nodes.get('admin-delete-box').hidden,true);assert.match(nodes.get('admin-status').textContent,/Đã xóa lịch/);
+assert.equal(nodes.get('registration-panel').hidden,true);assert.equal(nodes.get('admin-list').children.length,0);
+staleList.ok({items:[item],at:Date.now()});assert.equal(nodes.get('admin-list').children.length,0);
+assert.equal(take('scheduleAvailability').args[2],true);
+nodes.get('admin-scope').value='all';ctx.renderAdminList();
+assert.ok(nodes.get('admin-list').children[0].children.at(-1).children.every(b=>b.disabled));
+ctx.clearAdmin();const beforeAnonymousDelete=pending.length;ctx.openListDelete(item);assert.equal(pending.length,beforeAnonymousDelete);
+console.log('Direct list delete passed: no edit navigation, fresh revision, confirmation/cancel, retry identity, stale-list suppression, availability refresh and admin gate.');
