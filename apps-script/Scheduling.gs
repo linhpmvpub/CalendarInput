@@ -1,7 +1,8 @@
 /* Private scheduling engine. Web administration authenticates in Edit.gs.
    An installable edit trigger and the existing five-minute poll share one lock. */
-const PLAN={command:'Thao tác xếp lịch',reason:'Lý do điều phối',result:'Kết quả xếp lịch',at:'Cập nhật xếp lịch lúc',state:'Trạng thái điều phối',history:'Lịch sử Event ID',snapshot:'Bản lưu trước khi chờ (JSON)',pending:'Giao dịch xếp lịch (JSON)',log:'Nhật ký xếp lịch',hold:'ĐƯA VỀ CHỜ',push:'ĐẨY LÊN CALENDAR',force:'ĐẨY LÊN CALENDAR (BỎ QUA TRÙNG LỊCH)',waiting:'CHỜ XẾP LỊCH'};
+const PLAN={command:'Thao tác xếp lịch',reason:'Lý do điều phối',result:'Kết quả xếp lịch',at:'Cập nhật xếp lịch lúc',state:'Trạng thái điều phối',history:'Lịch sử Event ID',snapshot:'Bản lưu trước khi chờ (JSON)',pending:'Giao dịch xếp lịch (JSON)',log:'Nhật ký xếp lịch',hold:'ĐƯA VỀ CHỜ',push:'ĐẨY LÊN CALENDAR',force:'ĐẨY LÊN CALENDAR (BỎ QUA TRÙNG LỊCH)',waiting:'CHỜ XẾP LỊCH',delete:'XÓA LỊCH',deleted:'ĐÃ XÓA BỞI QUẢN TRỊ'};
 function schedulingGuard_(record){
+  if(record[PLAN.state]===PLAN.deleted)throw Error('Lịch đã được quản trị xóa. Không tự tạo lại hoặc chỉnh sửa đăng ký đã xóa.');
   if(record[PLAN.pending])throw Error('Bộ phận tổng hợp đang điều phối lịch này. Vui lòng chờ xử lý hoàn tất.');
   if(record[PLAN.state]==='ĐANG CHỜ')throw Error('Lịch đã được bộ phận tổng hợp chuyển về danh sách chờ. Liên hệ bộ phận tổng hợp để sửa hoặc xếp lại lịch.');
 }
@@ -49,7 +50,7 @@ function schedulingMaintenance_(ss,deadline){
     const values=sheet.getDataRange().getValues(),h=values[0];
     for(let row=2;row<=values.length;row++){
       const v=values[row-1],command=String(v[h.indexOf(PLAN.command)]||''),pending=v[h.indexOf(PLAN.pending)];
-      if(pending||[PLAN.hold,PLAN.push,PLAN.force].includes(command))work.push({sheet,row,command});
+      if(pending||[PLAN.hold,PLAN.push,PLAN.force,PLAN.delete].includes(command))work.push({sheet,row,command});
     }
   });
   work.sort((a,b)=>(a.command===PLAN.hold?0:1)-(b.command===PLAN.hold?0:1));
@@ -81,11 +82,21 @@ function schedulingRun_(sheet,row,request){
       }
     }
     else{
-      const command=String(ref.record[PLAN.command]||'');if(![PLAN.hold,PLAN.push,PLAN.force].includes(command))return;
+      const command=String(ref.record[PLAN.command]||'');if(![PLAN.hold,PLAN.push,PLAN.force,PLAN.delete].includes(command))return;
+      if(ref.record[PLAN.state]===PLAN.deleted)throw Error('Lịch đã được quản trị xóa.');
+      if(command===PLAN.delete&&!request)throw Error('Chỉ xóa lịch qua phiên quản trị website.');
       if(!/^[a-f0-9]{32,41}$/.test(String(ref.record[META[0]]||'')))throw Error('Dòng chưa có mã đăng ký hợp lệ.');
       if(ref.record[EDIT.pending])throw Error('Có lần chỉnh sửa website chưa hoàn tất; cần mở và hoàn tất chỉnh sửa trước.');
       tx={id:request?.operation||'s'+Utilities.getUuid().replace(/-/g,''),source:request?'quản trị website':'Google Sheet',registration:String(ref.record[META[0]]),action:command,at:new Date().toISOString(),reason:String(ref.record[PLAN.reason]||''),before:schedulingInput_(ref.record),oldId:String(ref.record[META[2]]||'')};
-      if(command===PLAN.hold){
+      if(command===PLAN.delete){
+        tx.record=schedulingInput_(ref.record);
+        if(tx.oldId){
+          const event=schedulingGet_(tx.oldId);
+          if(!event||event.status==='cancelled')throw Error('Lịch đã thay đổi trên Calendar. Hãy tải lại để kiểm tra trước khi xóa.');
+          if(event.recurrence||event.recurringEventId||event.attendees?.length||event.conferenceData)throw Error('Lịch lặp lại, có khách mời hoặc hội nghị trực tuyến cần xử lý trực tiếp trên Calendar.');
+          tx.event=event;
+        }
+      }else if(command===PLAN.hold){
         if(ref.record[PLAN.state]==='ĐANG CHỜ'&&!tx.oldId){put(PLAN.result,'Lịch đã ở danh sách chờ.');put(PLAN.command,'');return;}
         if(!tx.oldId)throw Error('Dòng này chưa có lịch trên Calendar để đưa về chờ.');
         const event=schedulingGet_(tx.oldId);
@@ -114,11 +125,13 @@ function schedulingRun_(sheet,row,request){
     }
     if(tx.registration!==String(ref.record[META[0]]))throw Error('Mã đăng ký đã thay đổi trong khi xử lý.');
     let event;
-    if(tx.action===PLAN.hold){
+    if(tx.action===PLAN.delete&&!tx.oldId){
+      event=null; // Waiting/undated registrations have no Calendar event to cancel.
+    }else if(tx.action===PLAN.hold||tx.action===PLAN.delete){
       event=schedulingGet_(tx.oldId);
       if(!event)throw Error('Chưa xác minh được sự kiện đã gỡ. Giữ giao dịch để kiểm tra lại.');
       if(event.status!=='cancelled'){
-        if(event.etag!==tx.event.etag){put(PLAN.pending,'');throw Error('Calendar vừa thay đổi; chọn lại ĐƯA VỀ CHỜ sau khi kiểm tra nội dung mới.');}
+        if(event.etag!==tx.event.etag){put(PLAN.pending,'');throw Error('Calendar vừa thay đổi; mở lại lịch sau khi kiểm tra nội dung mới.');}
         try{event=Calendar.Events.patch({status:'cancelled'},CONFIG.calendarId,tx.oldId,{sendUpdates:'none'},{'If-Match':tx.event.etag});}
         catch(e){event=schedulingGet_(tx.oldId);if(!event||event.status!=='cancelled')throw e;}
         if(event.status!=='cancelled')throw Error('Calendar chưa xác nhận gỡ lịch.');
@@ -143,7 +156,7 @@ function schedulingRun_(sheet,row,request){
 function schedulingFinish_(ref,tx,event){
   const put=(k,v)=>editPut_(ref,k,v),ss=ref.sheet.getParent();
   const history=JSON.parse(String(ref.record[PLAN.history]||'[]'));
-  const wasHeld=tx.action===PLAN.hold,forced=tx.action===PLAN.force;
+  const deleted=tx.action===PLAN.delete,wasHeld=tx.action===PLAN.hold||deleted,forced=tx.action===PLAN.force;
   const source=tx.source||'Google Sheet';
   const promotionNote=forced?'Đã xếp ngoại lệ từ '+source+': bỏ qua kiểm tra trùng lịch Lãnh đạo UBND tỉnh.'+(tx.reason?' Lý do: '+tx.reason:''):'Đã xếp lịch từ '+source+'.';
   if(!ref.record[EDIT.original])put(EDIT.original,JSON.stringify(tx.before));
@@ -152,14 +165,14 @@ function schedulingFinish_(ref,tx,event){
     Object.entries(schedulingRevive_(tx.record)).forEach(([k,v])=>{if(ref.h.includes(k))put(k,v);});
   }
   if(wasHeld){
-    if(!history.includes(tx.oldId))history.push(tx.oldId);
-    put(PLAN.snapshot,JSON.stringify(tx.event));put(PLAN.history,JSON.stringify(history));
-    put(PLAN.state,'ĐANG CHỜ');put(META[2],'');put(META[1],PLAN.waiting);
-    put('Trạng thái Calendar',PLAN.waiting);put('Link Calendar','');put('Dấu đồng bộ Calendar','');
+    if(tx.oldId&&!history.includes(tx.oldId))history.push(tx.oldId);
+    if(tx.event)put(PLAN.snapshot,JSON.stringify(tx.event));put(PLAN.history,JSON.stringify(history));
+    put(PLAN.state,deleted?PLAN.deleted:'ĐANG CHỜ');put(META[2],'');put(META[1],deleted?PLAN.deleted:PLAN.waiting);
+    put('Trạng thái Calendar',deleted?PLAN.deleted:PLAN.waiting);put('Link Calendar','');put('Dấu đồng bộ Calendar','');
     ['Nội dung trên Calendar','Bắt đầu trên Calendar','Kết thúc trên Calendar','Địa điểm trên Calendar','Thành phần trên Calendar','Calendar cập nhật lúc'].forEach(k=>put(k,''));
-    put('Ghi chú đồng bộ ngược','Đã đưa về chờ theo yêu cầu quản trị. Event ID cũ được lưu trong Lịch sử Event ID.');
-    put(META[3],'Đã gỡ khỏi Calendar để chờ xếp lại. '+tx.reason);
-    put(PLAN.result,'THÀNH CÔNG: đã đưa về chờ và giải phóng khung giờ. Có thể đẩy lịch ưu tiên lên.');
+    put('Ghi chú đồng bộ ngược',deleted?'Đã xóa bởi quản trị; giữ dòng đăng ký và lịch sử, không tự tạo lại.':'Đã đưa về chờ theo yêu cầu quản trị. Event ID cũ được lưu trong Lịch sử Event ID.');
+    put(META[3],(deleted?'Đã xóa lịch theo yêu cầu quản trị. ':'Đã gỡ khỏi Calendar để chờ xếp lại. ')+tx.reason);
+    put(PLAN.result,deleted?'THÀNH CÔNG: đã xóa lịch; giữ bản ghi và lịch sử trong Sheet.':'THÀNH CÔNG: đã đưa về chờ và giải phóng khung giờ. Có thể đẩy lịch ưu tiên lên.');
   }else{
     put(PLAN.state,'ĐÃ XẾP');put(META[2],event.id);put(META[1],'ĐÃ LÊN LỊCH');put(META[3],promotionNote);
     const snap=reverseSnapshot_(event),mirror={'Trạng thái Calendar':'ĐÃ LÊN LỊCH','Nội dung trên Calendar':snap.data.title,'Bắt đầu trên Calendar':snap.start,'Kết thúc trên Calendar':snap.end,'Địa điểm trên Calendar':snap.data.place,'Thành phần trên Calendar':snap.data.people,'Calendar cập nhật lúc':snap.updated,'Lần kiểm tra Calendar':new Date(),'Link Calendar':snap.link,'Dấu đồng bộ Calendar':snap.hash,'Ghi chú đồng bộ ngược':promotionNote};Object.entries(mirror).forEach(([k,v])=>put(k,v));
