@@ -38,6 +38,7 @@ function editFind_(code){
   }throw Error(error);
 }
 function editEvent_(ref,admin){
+  if(ref.record['Trạng thái điều phối']==='ĐÃ XÓA BỞI QUẢN TRỊ')throw Error('Lịch đã được quản trị xóa; không thể chỉnh sửa hoặc đẩy lại.');
   if(admin&&ref.record['Giao dịch xếp lịch (JSON)'])throw Error('Lịch đang được điều phối. Vui lòng thử lại sau.');
   if(admin&&ref.record['Trạng thái điều phối']==='ĐANG CHỜ')return null;
   if(!admin&&typeof schedulingGuard_==='function')schedulingGuard_(ref.record);
@@ -259,8 +260,8 @@ function scheduleAdminUpdate(token,ticket,id,revision,operation,data,forceConfli
    Durable operation IDs make retry safe even after Calendar succeeded but the reply was lost. */
 function scheduleAdminPlan(token,ticket,id,revision,operation,action,reason){
   adminSession_(token,ticket);
-  const commands={hold:PLAN.hold,push:PLAN.push,force:PLAN.force},command=commands[action];
-  if(!command||!['hold','push','force'].includes(action)||typeof operation!=='string'||!/^w[a-f0-9]{32}$/.test(operation))throw Error('Thao tác điều phối không hợp lệ.');
+  const commands={hold:PLAN.hold,push:PLAN.push,force:PLAN.force,delete:PLAN.delete},command=commands[action];
+  if(!command||!['hold','push','force','delete'].includes(action)||typeof operation!=='string'||!/^w[a-f0-9]{32}$/.test(operation))throw Error('Thao tác điều phối không hợp lệ.');
   if(typeof reason!=='string'||reason.length>500)throw Error('Lý do điều phối tối đa 500 ký tự.');
   const lock=LockService.getScriptLock();lock.waitLock(30000);let result;
   try{
@@ -276,7 +277,7 @@ function scheduleAdminPlan(token,ticket,id,revision,operation,action,reason){
         const event=editEvent_(ref,true);
         if(revision!==editRevision_(ref,event))throw Error('Lịch vừa thay đổi. Hãy mở lại lịch để xem bản mới nhất trước khi điều phối.');
         if(action==='hold'&&!event)throw Error('Lịch đã ở danh sách chờ.');
-        if(action!=='hold'&&event)throw Error('Lịch đã có trên Calendar. Không tạo thêm bản trùng.');
+        if(['push','force'].includes(action)&&event)throw Error('Lịch đã có trên Calendar. Không tạo thêm bản trùng.');
         ref.h=reverseHeaders_(ref.sheet,[...RS.columns,...Object.values(PLAN).slice(0,8)]);
         editPut_(ref,PLAN.reason,reason);editPut_(ref,PLAN.command,command);SpreadsheetApp.flush();
       }
