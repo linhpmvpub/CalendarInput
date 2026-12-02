@@ -151,3 +151,31 @@ bad=cp(rosterSaved.groups);bad.specialists[0].name='A,B';assert.throws(()=>conte
 groups=cp(rosterSaved.groups);groups.province.reverse();groups.office[0].active=true;let nextRoster=context.scheduleAdminRosterSave(token,ticket,rosterSaved.version,groups);assert.equal(run('CONFIG.provinceTimelineOrder[0]'),groups.province[0].name);
 groups=cp(nextRoster.groups);groups.specialists[0].name='Chuyên viên D sửa tên';let thirdRoster=context.scheduleAdminRosterSave(token,ticket,nextRoster.version,groups);assert.ok(thirdRoster.version);assert.equal(props.has('ROSTER_MANIFEST_'+rosterSaved.version),false);assert.ok(props.has('ROSTER_MANIFEST_'+nextRoster.version));
 console.log('Roster passed: admin-only, persisted IDs, rename aliases, Calendar/Sheet reconciliation, historical retention, inactive selection guards, stale writes, duplicate aliases, ordering and revision cleanup.');
+
+// Administrator deletion: durable tombstone, cancellation, replay and stale-write protection.
+const deleteBoot=context.scheduleBootstrap(),deleteToken=deleteBoot.token;
+cache.set('web:'+deleteToken,JSON.stringify({created:Date.now()-5000,count:0}));
+const deleteTicket=context.scheduleAdminLogin(deleteToken,'admin-test',true).ticket;
+const deleting=(id,revision,operation)=>context.scheduleAdminPlan(deleteToken,deleteTicket,id,revision,operation,'delete','Không còn tổ chức');
+const deleteData={...data,province:[],office:[],specialists:['Chuyên viên mới'],title:'Delete fixture'};
+const d1=context.scheduleSubmit(deleteToken,op(),deleteData);
+let dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d1.id);const deleteOp=op(),patchBeforeDelete=patchCalls;
+assert.throws(()=>context.scheduleAdminPlan(deleteToken,'invalid',d1.id,dl.revision,deleteOp,'delete',''),/Phiên quản trị/);
+assert.throws(()=>deleting(d1.id,'stale',deleteOp),/vừa thay đổi/);assert.equal(patchCalls,patchBeforeDelete);
+afterPatchError=true;failWrite=true;assert.throws(()=>deleting(d1.id,dl.revision,deleteOp),/CHƯA HOÀN TẤT/);
+assert.equal(events.get(d1.id).status,'cancelled');assert.ok(get(rowOf(d1.id),'Giao dịch xếp lịch (JSON)'));
+let deleted=deleting(d1.id,dl.revision,deleteOp);assert.equal(deleted.status,'ĐÃ XÓA BỞI QUẢN TRỊ');assert.equal(deleted.item.removed,true);assert.equal(deleted.item.scheduled,false);
+assert.equal(get(rowOf(d1.id),'Calendar Event ID'),'');assert.ok(get(rowOf(d1.id),'Lịch sử Event ID').includes(d1.id));assert.ok(get(rowOf(d1.id),'Bản lưu trước khi chờ (JSON)'));
+const callsAfterDelete=patchCalls;deleting(d1.id,dl.revision,deleteOp);assert.equal(patchCalls,callsAfterDelete);assert.equal(log.rows.filter(r=>r[0]===deleteOp).length,1);
+assert.throws(()=>context.scheduleAdminLoad(deleteToken,deleteTicket,d1.id),/quản trị xóa/);
+assert.throws(()=>context.scheduleEditLoad(deleteToken,d1.editCode),/quản trị xóa/);
+context.processRow_(sheet,rowOf(d1.id));assert.equal(get(rowOf(d1.id),'Trạng thái xử lý'),'ĐÃ XÓA BỞI QUẢN TRỊ');
+action(rowOf(d1.id),'ĐẨY LÊN CALENDAR');assert.match(get(rowOf(d1.id),'Kết quả xếp lịch'),/quản trị xóa/);assert.equal(events.get(d1.id).status,'cancelled');
+const d2=context.scheduleSubmit(deleteToken,op(),{...deleteData,mode:'flexible',start:'',end:''});
+dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d2.id);deleted=deleting(d2.id,dl.revision,op());assert.equal(deleted.item.removed,true);assert.equal(patchCalls,callsAfterDelete);
+const d3=context.scheduleSubmit(deleteToken,op(),deleteData);
+dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d3.id);context.scheduleAdminPlan(deleteToken,deleteTicket,d3.id,dl.revision,op(),'hold','');
+dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d3.id);deleted=deleting(d3.id,dl.revision,op());assert.equal(deleted.item.removed,true);
+const d4=context.scheduleSubmit(deleteToken,op(),deleteData);dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d4.id);race=true;assert.throws(()=>deleting(d4.id,dl.revision,op()),/CHƯA HOÀN TẤT/);assert.notEqual(events.get(d4.id).status,'cancelled');
+context.syncCalendarToSheet_();assert.equal(get(rowOf(d1.id),'Trạng thái xử lý'),'ĐÃ XÓA BỞI QUẢN TRỊ');assert.equal(get(rowOf(d2.id),'Trạng thái xử lý'),'ĐÃ XÓA BỞI QUẢN TRỊ');
+console.log('Delete passed: admin authorization, scheduled/held/undated, confirmation endpoint, stale revisions/ETag, timeout, partial Sheet recovery, audit once, public edit blocked and no resurrection.');
