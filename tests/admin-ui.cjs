@@ -126,3 +126,14 @@ assert.ok(![...timers.values()].some(t=>t.ms===450),'office/staff selection with
 nodes.get('refresh').onclick();assert.equal(take('scheduleAvailability').args[2],true);
 nodes.get('overview-refresh').onclick();assert.equal(take('scheduleOverview').args[1],true);
 console.log('Read traffic passed: five-minute polling, irrelevant selection reuse, duplicate read suppression, fresh manual refresh.');
+
+// Delete requires opening a specific admin record and a separate inline confirmation.
+vm.runInContext("adminTicket='test-ticket';adminExpires=Date.now()+60000",ctx);pending.length=0;
+ctx.openRegistration('',item.id);done('scheduleAdminLoad',{id:item.id,status:item.status,data,revision:'delete-rev',scheduled:true,canForce:true,admin:true});
+nodes.get('plan-delete').onclick();assert.equal(nodes.get('delete-confirm').hidden,false);assert.match(nodes.get('delete-summary').textContent,/./);assert.ok(!pending.some(p=>p.name==='scheduleAdminPlan'));
+nodes.get('delete-cancel').onclick();assert.equal(nodes.get('delete-confirm').hidden,true);nodes.get('delete-accept').onclick();assert.ok(!pending.some(p=>p.name==='scheduleAdminPlan'));
+nodes.get('plan-delete').onclick();nodes.get('delete-accept').onclick();const deleteRpc=take('scheduleAdminPlan');assert.equal(deleteRpc.args[5],'delete');assert.equal(nodes.get('plan-delete').disabled,true);
+deleteRpc.ok({id:item.id,status:'ĐÃ XÓA BỞI QUẢN TRỊ',planAction:'delete',admin:true,item:{...item,removed:true,scheduled:false,status:'ĐÃ XÓA BỞI QUẢN TRỊ'}});assert.match(nodes.get('receipt-title').textContent,/Đã xóa lịch/);
+nodes.get('admin-back').onclick();nodes.get('admin-scope').value='current';nodes.get('admin-scope').onchange();assert.ok(!nodes.get('admin-list').children.some(r=>r.children[1].children[0].textContent===item.title));
+ctx.resetRegistration();ctx.openRegistration('private-code');done('scheduleEditLoad',{id:item.id,status:item.status,data,revision:'public',scheduled:true});nodes.get('plan-delete').onclick();assert.equal(nodes.get('delete-confirm').hidden,true);
+console.log('Delete UI passed: specific record, two-step confirmation, cancel, admin-only controls, busy lock, receipt and active-list removal.');
