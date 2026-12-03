@@ -279,9 +279,13 @@ function scheduleAdminPlan(token,ticket,id,revision,operation,action,reason){
         if(action==='hold'&&!event)throw Error('Lịch đã ở danh sách chờ.');
         if(['push','force'].includes(action)&&event)throw Error('Lịch đã có trên Calendar. Không tạo thêm bản trùng.');
         ref.h=reverseHeaders_(ref.sheet,[...RS.columns,...Object.values(PLAN).slice(0,8)]);
-        editPut_(ref,PLAN.reason,reason);editPut_(ref,PLAN.command,command);SpreadsheetApp.flush();
+        editPut_(ref,PLAN.reason,reason);
+        // Delete is an authenticated web action, not an option in the Sheet dropdown.
+        // Persist it in the transaction journal before any Calendar/registration mutation.
+        if(action!=='delete')editPut_(ref,PLAN.command,command);
+        SpreadsheetApp.flush();
       }
-      schedulingRun_(ref.sheet,ref.row,{operation});ref=editRead_(ref.sheet,ref.row);
+      schedulingRun_(ref.sheet,ref.row,{operation,command});ref=editRead_(ref.sheet,ref.row);
       if(ref.record[EDIT.last]!==operation||ref.record[PLAN.pending]){
         adminInvalidate_();throw Error(reverseText_(ref.record[PLAN.result])||'Chưa hoàn tất điều phối. Hãy thử lại trên cùng trang.');
       }
