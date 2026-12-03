@@ -82,7 +82,9 @@ function schedulingRun_(sheet,row,request){
       }
     }
     else{
-      const command=String(ref.record[PLAN.command]||'');if(![PLAN.hold,PLAN.push,PLAN.force,PLAN.delete].includes(command))return;
+      // Web-only deletion is supplied by the authenticated caller, without writing
+      // an unsupported value into the strict Sheet command dropdown.
+      const command=String(request?.command||ref.record[PLAN.command]||'');if(![PLAN.hold,PLAN.push,PLAN.force,PLAN.delete].includes(command))return;
       if(ref.record[PLAN.state]===PLAN.deleted)throw Error('Lịch đã được quản trị xóa.');
       if(command===PLAN.delete&&!request)throw Error('Chỉ xóa lịch qua phiên quản trị website.');
       if(!/^[a-f0-9]{32,41}$/.test(String(ref.record[META[0]]||'')))throw Error('Dòng chưa có mã đăng ký hợp lệ.');
