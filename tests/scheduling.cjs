@@ -9,10 +9,16 @@ const api={get(cal,id){if(!events.has(id))throw Error('404 Not Found');return cp
 const context={assert,console,Date,Map,Set,JSON,Calendar:{Events:api},Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},computeDigest:(a,s)=>[...crypto.createHash(a).update(s).digest()],newBlob:s=>({getBytes:()=>Buffer.from(s)}),formatDate:(d,tz,pattern)=>{const x=new Date(+d+7*3600000).toISOString();return pattern==='yyyy-MM-dd'?x.slice(0,10):pattern==='HH:mm'?x.slice(11,16):x.slice(0,16);}},SpreadsheetApp:{openById:()=>ss,flush(){}},CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k)})},PropertiesService:{getScriptProperties:()=>({getProperty:k=>props.get(k),setProperty:(k,v)=>props.set(k,v)})},LockService:{getUserLock:()=>({waitLock(){},releaseLock(){}}),getScriptLock:()=>({waitLock(){},tryLock:()=>true,releaseLock(){}})}};
 vm.createContext(context);vm.runInContext(['Code','Web','ReverseSync','Edit'].map(f=>fs.readFileSync('apps-script/'+f+'.gs','utf8')).join('\n'),context);const run=s=>vm.runInContext(s,context);
 
-Range.prototype.setNote=function(){return this};Range.prototype.setDataValidation=function(){return this};
+Range.prototype.setNote=function(){return this};
+Range.prototype.setDataValidation=function(rule){this.s.validation??=new Map();for(let r=this.r;r<this.r+this.n;r++)for(let c=this.c;c<this.c+this.m;c++)this.s.validation.set(r+':'+c,rule);return this;};
+const rawSetValues=Range.prototype.setValues;
+Range.prototype.setValues=function(values){
+ values.forEach((row,i)=>row.forEach((v,j)=>{const rule=this.s.validation?.get((this.r+i)+':'+(this.c+j));if(v!==''&&rule?.strict&&!rule.allowed.includes(v))throw Error('Data validation rejected '+v);}));
+ return rawSetValues.call(this,values);
+};
 Range.prototype.getSheet=function(){return this.s};Range.prototype.getRow=function(){return this.r};Range.prototype.getLastRow=function(){return this.r+this.n-1};Range.prototype.getColumn=function(){return this.c};Range.prototype.getLastColumn=function(){return this.c+this.m-1};
 Sheet.prototype.getParent=function(){return ss};ss.getId=()=> 'test';
-context.SpreadsheetApp.newDataValidation=()=>({requireValueInList(){return this},setAllowInvalid(){return this},build(){return {}}});
+context.SpreadsheetApp.newDataValidation=()=>({requireValueInList(values){this.allowed=[...values];return this},setAllowInvalid(value){this.strict=!value;return this},build(){return {allowed:this.allowed,strict:this.strict}}});
 const installed=[];context.ScriptApp={getProjectTriggers:()=>installed,newTrigger:handler=>({forSpreadsheet(target){assert.equal(target,ss);return this},onEdit(){return this},create(){const t={getHandlerFunction:()=>handler,getUniqueId:()=> 'private-trigger'};installed.push(t);return t}})};
 vm.runInContext(fs.readFileSync('apps-script/Scheduling.gs','utf8'),context);
 run("CONFIG.province=['Chủ tịch UBND tỉnh A','Phó Chủ tịch UBND tỉnh B'];CONFIG.office=['Văn phòng C'];CONFIG.specialists=['Chuyên viên D'];");
@@ -175,7 +181,22 @@ const d2=context.scheduleSubmit(deleteToken,op(),{...deleteData,mode:'flexible',
 dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d2.id);deleted=deleting(d2.id,dl.revision,op());assert.equal(deleted.item.removed,true);assert.equal(patchCalls,callsAfterDelete);
 const d3=context.scheduleSubmit(deleteToken,op(),deleteData);
 dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d3.id);context.scheduleAdminPlan(deleteToken,deleteTicket,d3.id,dl.revision,op(),'hold','');
-dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d3.id);deleted=deleting(d3.id,dl.revision,op());assert.equal(deleted.item.removed,true);
+dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d3.id);const heldDeleteOp=op(),heldPatchCount=patchCalls;
+assert.throws(()=>put(rowOf(d3.id),'Thao tác xếp lịch','XÓA LỊCH'),/Data validation/);
+failWrite=true;assert.throws(()=>deleting(d3.id,dl.revision,heldDeleteOp),/CHƯA HOÀN TẤT/);
+assert.equal(get(rowOf(d3.id),'Thao tác xếp lịch'),'');
+assert.equal(JSON.parse(get(rowOf(d3.id),'Giao dịch xếp lịch (JSON)')).action,'XÓA LỊCH');
+context.schedulingMaintenance_(ss,Date.now()+30000);
+assert.equal(get(rowOf(d3.id),'Trạng thái xử lý'),'ĐÃ XÓA BỞI QUẢN TRỊ');
+deleted=deleting(d3.id,dl.revision,heldDeleteOp);assert.equal(deleted.item.removed,true);assert.equal(patchCalls,heldPatchCount);
+assert.equal(log.rows.filter(r=>r[0]===heldDeleteOp).length,1);
+// A registration initially blocked by a conflict can be deleted without touching the blocking event.
+const conflictData={...deleteData,province:[run('CONFIG.province[0]')],start:'2029-01-02T08:00',end:'2029-01-02T09:00'};
+const blocker=context.scheduleSubmit(deleteToken,op(),conflictData),blocked=context.scheduleSubmit(deleteToken,op(),conflictData);
+assert.equal(blocked.status,'CHỜ XỬ LÝ TRÙNG LỊCH');const beforeBlockedDelete=patchCalls;
+dl=context.scheduleAdminLoad(deleteToken,deleteTicket,blocked.id);deleted=deleting(blocked.id,dl.revision,op());
+assert.equal(deleted.item.removed,true);assert.equal(patchCalls,beforeBlockedDelete);assert.equal(events.get(blocker.id).status,'confirmed');
+assert.throws(()=>put(rowOf(blocked.id),'Thao tác xếp lịch','XÓA LỊCH'),/Data validation/);
 const d4=context.scheduleSubmit(deleteToken,op(),deleteData);dl=context.scheduleAdminLoad(deleteToken,deleteTicket,d4.id);race=true;assert.throws(()=>deleting(d4.id,dl.revision,op()),/CHƯA HOÀN TẤT/);assert.notEqual(events.get(d4.id).status,'cancelled');
 context.syncCalendarToSheet_();assert.equal(get(rowOf(d1.id),'Trạng thái xử lý'),'ĐÃ XÓA BỞI QUẢN TRỊ');assert.equal(get(rowOf(d2.id),'Trạng thái xử lý'),'ĐÃ XÓA BỞI QUẢN TRỊ');
 console.log('Delete passed: admin authorization, scheduled/held/undated, confirmation endpoint, stale revisions/ETag, timeout, partial Sheet recovery, audit once, public edit blocked and no resurrection.');
