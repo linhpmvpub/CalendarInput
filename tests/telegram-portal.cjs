@@ -47,3 +47,12 @@ assert.throws(()=>ctx.migrateTelegramPortal(),/Chỉ chủ dự án/);
 ctx.Session.getActiveUser=()=>({getEmail:()=>'other'});assert.throws(()=>ctx.migrateTelegramPortal(),/Chỉ chủ dự án/);
 ctx.Session.getActiveUser=()=>({getEmail:()=>'owner'});ctx.migrateTelegramPortal();assert.equal(triggers.length,1);
 console.log('PASS: owner-only editor migration entry point.');
+
+// The live probe must only add one marked outbox entry, without touching source state.
+vm.runInContext(fs.readFileSync('tests/telegram-live-probe.gs','utf8'),ctx);
+const probeCursor=props.get('TELEGRAM_PORTAL_CURSOR'),probeState=JSON.stringify(ss.getSheetByName('Trạng thái thông báo').rows),probeSent=sent.length,probeRows=out().length;
+ctx.testPortalTelegramRegistration();ctx.testPortalTelegramRegistration();
+assert.equal(out().length,probeRows+1);assert.equal(sent.length,probeSent);
+assert.equal(props.get('TELEGRAM_PORTAL_CURSOR'),probeCursor);assert.equal(JSON.stringify(ss.getSheetByName('Trạng thái thông báo').rows),probeState);
+ctx.portalTelegramWorker_();assert.equal(sent.length,probeSent+1);assert.match(sent.at(-1).text,/KHÔNG PHẢI LỊCH THẬT/);assert.match(sent.at(-1).text,/CHỜ XỬ LÝ TRÙNG LỊCH/);
+ctx.portalTelegramWorker_();assert.equal(sent.length,probeSent+1);console.log('PASS: live probe uses automatic sender once, normal/conflict templates, no schedule or snapshot/cursor writes.');
