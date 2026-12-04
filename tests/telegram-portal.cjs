@@ -41,3 +41,9 @@ assert.throws(()=>ctx.portalTelegramWorker_(),/simulated state failure/);const c
 ctx.portalTelegramWorker_();assert.equal(out().length,rows);assert.equal(sent.length,messages);assert.ok(Number(props.get('TELEGRAM_PORTAL_CURSOR'))>Number(cursor));
 assert.equal(calendarCalls,0);assert.ok(!JSON.stringify(sent).includes(token));assert.ok(sent.every(x=>String(x.chat_id)==='42'));
 console.log('PASS: baseline/no history, same bot/recipient, minute trigger, no Calendar, Vietnamese timezone, edits/time/status/delete/new, no-op suppression, retries, source outage, durable crash replay, private helper names.');
+
+ctx.Session={getActiveUser:()=>({getEmail:()=>''}),getEffectiveUser:()=>({getEmail:()=>'owner'})};
+assert.throws(()=>ctx.migrateTelegramPortal(),/Chỉ chủ dự án/);
+ctx.Session.getActiveUser=()=>({getEmail:()=>'other'});assert.throws(()=>ctx.migrateTelegramPortal(),/Chỉ chủ dự án/);
+ctx.Session.getActiveUser=()=>({getEmail:()=>'owner'});ctx.migrateTelegramPortal();assert.equal(triggers.length,1);
+console.log('PASS: owner-only editor migration entry point.');
