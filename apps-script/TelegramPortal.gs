@@ -5,6 +5,12 @@
  * Delivery is at least once: Telegram has no sendMessage idempotency key,
  * so an ambiguous network timeout after acceptance can still duplicate a send.
  */
+function migrateTelegramPortal() {
+  // Editor entry point; anonymous or delegated web-app callers cannot migrate.
+  const active=Session.getActiveUser().getEmail(),effective=Session.getEffectiveUser().getEmail();
+  if(!active||active!==effective)throw Error('Chỉ chủ dự án được chạy chuyển đổi trong Apps Script.');
+  installPortalTelegram_();inspectPortalTelegram_();
+}
 function portalTgFetch_(after) {
   const page = portalSyncRequest_(after, []);
   if (!Number.isSafeInteger(page.after) || page.after < after ||
